@@ -1,0 +1,34 @@
+{
+  "SchemaVersion": 1,
+  "Language": "ru",
+  "DisplayMode": "Dashboard",
+  "LogMode": "Normal",
+  "UseColors": true,
+  "RefreshIntervalMs": 500,
+  "MaxLogEntries": 100,
+  "MaxRequestHistory": 100,
+  "MaxSessionHistory": 500,
+  "TimestampFormat": "HH:mm:ss",
+  "Metrics": {
+    "Model": true,
+    "TTFT": true,
+    "Duration": true,
+    "InputTokens": true,
+    "OutputTokens": true,
+    "CachedTokens": false,
+    "TokensPerSecond": true,
+    "ToolCalls": false,
+    "SessionId": true,
+    "Initiator": true
+  },
+  "Diagnostics": {
+    "ShowModelRequests": false,
+    "ShowHealthChecks": false,
+    "ShowInteractionId": false,
+    "ShowFullSessionId": false,
+    "ShowResponseSize": false,
+    "ShowRequestPath": false,
+    "ShowResponseHeadersTime": false,
+    "ShowSessionResolutionMethod": false
+  }
+}
