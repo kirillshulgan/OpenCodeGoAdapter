@@ -1,0 +1,10 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: "📖 Документация проекта"
+    url: https://github.com/kirillshulgan/OpenCodeGoAdapter#readme
+    about: "Ознакомьтесь с документацией перед созданием нового Issue."
+
+  - name: "🔒 Сообщить об уязвимости"
+    url: https://github.com/kirillshulgan/OpenCodeGoAdapter/security/advisories/new
+    about: "Конфиденциально сообщить об обнаруженной уязвимости безопасности."
