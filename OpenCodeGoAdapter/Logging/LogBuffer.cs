@@ -1,0 +1,148 @@
+﻿using OpenCodeGoAdapter.Configuration;
+
+namespace OpenCodeGoAdapter.Logging;
+
+/// <summary>
+/// Потокобезопасный ограниченный журнал событий.
+/// </summary>
+public sealed class LogBuffer : IDisposable
+{
+    private readonly object _syncRoot = new();
+
+    private readonly Queue<AdapterLogEntry> _entries = new();
+
+    private readonly ConsoleSettingsService _settingsService;
+
+    private int _capacity;
+
+    public LogBuffer(
+        ConsoleSettingsService settingsService)
+    {
+        _settingsService = settingsService;
+
+        _capacity = settingsService
+            .Current
+            .MaxLogEntries;
+
+        _settingsService.SettingsChanged +=
+            OnSettingsChanged;
+    }
+
+    /// <summary>
+    /// Текущее количество записей.
+    /// </summary>
+    public int Count
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                return _entries.Count;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Максимальное количество хранимых записей.
+    /// </summary>
+    public int Capacity
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                return _capacity;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Добавляет событие в журнал.
+    /// </summary>
+    public void Add(AdapterLogEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+
+        lock (_syncRoot)
+        {
+            while (_entries.Count >= _capacity)
+            {
+                _entries.Dequeue();
+            }
+
+            _entries.Enqueue(entry);
+        }
+    }
+
+    /// <summary>
+    /// Возвращает снимок всего журнала.
+    /// </summary>
+    public IReadOnlyList<AdapterLogEntry> GetSnapshot()
+    {
+        lock (_syncRoot)
+        {
+            return _entries.ToArray();
+        }
+    }
+
+    /// <summary>
+    /// Возвращает указанное количество последних записей.
+    /// </summary>
+    public IReadOnlyList<AdapterLogEntry> GetLast(int count)
+    {
+        if (count <= 0)
+            return Array.Empty<AdapterLogEntry>();
+
+        lock (_syncRoot)
+        {
+            return _entries
+                .TakeLast(count)
+                .ToArray();
+        }
+    }
+
+    /// <summary>
+    /// Очищает журнал событий.
+    /// </summary>
+    public void Clear()
+    {
+        lock (_syncRoot)
+        {
+            _entries.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Изменяет максимальный размер журнала.
+    /// </summary>
+    public void Resize(int capacity)
+    {
+        if (capacity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(capacity));
+        }
+
+        lock (_syncRoot)
+        {
+            _capacity = capacity;
+
+            while (_entries.Count > _capacity)
+            {
+                _entries.Dequeue();
+            }
+        }
+    }
+
+    private void OnSettingsChanged(
+        ConsoleSettings settings)
+    {
+        Resize(settings.MaxLogEntries);
+    }
+
+    public void Dispose()
+    {
+        _settingsService.SettingsChanged -=
+            OnSettingsChanged;
+    }
+}
