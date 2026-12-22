@@ -1,4 +1,5 @@
-﻿using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Localization;
+using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Configuration.Enum;
 using OpenCodeGoAdapter.Metrics;
 using OpenCodeGoAdapter.UI.Screens;
@@ -16,6 +17,14 @@ public sealed class ConsoleHostedService : BackgroundService
     private readonly ConsoleUiState _uiState;
     private readonly SettingsScreen _settingsScreen;
     private readonly SessionsScreen _sessionsScreen;
+    private readonly ConnectionScreen _connection;
+    private readonly string _listenUrl;
+
+    private readonly ActionConfirmation _confirmation = new();
+    private readonly LocalizationService _language;
+    private string? _notice;
+    private long _noticeUntil;
+    private string? _previousFrame;
 
     private ScreenTypeEnum _currentScreen = ScreenTypeEnum.Dashboard;
     private bool _isPaused;
@@ -30,7 +39,10 @@ public sealed class ConsoleHostedService : BackgroundService
         KeyboardHandler keyboardHandler,
         ConsoleUiState uiState,
         SettingsScreen settingsScreen,
-        SessionsScreen sessionsScreen)
+        SessionsScreen sessionsScreen,
+        LocalizationService language,
+        ConnectionScreen connection,
+        Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions> options)
     {
         _lifetime = lifetime;
         _settingsService = settingsService;
@@ -40,10 +52,25 @@ public sealed class ConsoleHostedService : BackgroundService
         _uiState = uiState;
         _settingsScreen = settingsScreen;
         _sessionsScreen = sessionsScreen;
+        _language = language;
+        _connection = connection;
+        _listenUrl = options.Value.ListenUrl;
     }
 
     protected override async Task ExecuteAsync(
         CancellationToken stoppingToken)
+    {
+        try
+        {
+            await RunDashboardAsync(stoppingToken);
+        }
+        finally
+        {
+            Deactivate();
+        }
+    }
+
+    private async Task RunDashboardAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested &&
                !_uiDisabled)
@@ -55,11 +82,17 @@ public sealed class ConsoleHostedService : BackgroundService
                 var shouldBeActive =
                     settings.DisplayMode == DisplayModeEnum.Dashboard &&
                     !Console.IsInputRedirected &&
-                    !Console.IsOutputRedirected;
+                    !Console.IsOutputRedirected &&
+                    AnsiConsole.Profile.Capabilities.Ansi;
 
                 if (!shouldBeActive)
                 {
                     Deactivate();
+                    if (!Console.IsInputRedirected && !Console.IsOutputRedirected &&
+                        _keyboardHandler.TryReadAction(out var consoleAction) &&
+                        consoleAction == ConsoleInputAction.ShowConnection &&
+                        await OpenConnectionAsync(stoppingToken))
+                        return;
                     await Task.Delay(
                         Math.Max(100, settings.RefreshIntervalMs),
                         stoppingToken);
@@ -71,9 +104,11 @@ public sealed class ConsoleHostedService : BackgroundService
                     Activate();
                 }
 
+                var handled = false;
                 while (_keyboardHandler.TryReadAction(
                            out var action))
                 {
+                    handled = true;
                     if (await HandleActionAsync(
                             action,
                             stoppingToken))
@@ -82,7 +117,10 @@ public sealed class ConsoleHostedService : BackgroundService
                     }
                 }
 
-                if (!_isPaused)
+                if (_settingsService.Current.DisplayMode != DisplayModeEnum.Dashboard)
+                    continue;
+
+                if (!_isPaused || handled || (_notice != null && Environment.TickCount64 >= _noticeUntil))
                 {
                     Render();
                 }
@@ -106,15 +144,26 @@ public sealed class ConsoleHostedService : BackgroundService
                 Deactivate();
             }
         }
-
-        Deactivate();
     }
 
-    public override async Task StopAsync(
-        CancellationToken cancellationToken)
+    private async Task<bool> OpenConnectionAsync(CancellationToken token)
     {
-        Deactivate();
-        await base.StopAsync(cancellationToken);
+        var dashboard = _isActive;
+        _uiState.SetDashboardActive(true);
+        try
+        {
+            if (await _connection.ShowAsync(false, _listenUrl, token))
+                return false;
+
+            _lifetime.StopApplication();
+            return true;
+        }
+        finally
+        {
+            _previousFrame = null;
+            try { Console.Clear(); }
+            finally { _uiState.SetDashboardActive(dashboard); }
+        }
     }
 
     private void Activate()
@@ -143,7 +192,7 @@ public sealed class ConsoleHostedService : BackgroundService
         }
 
         _isActive = false;
-        _uiState.SetDashboardActive(false);
+        _previousFrame = null;
 
         try
         {
@@ -153,6 +202,10 @@ public sealed class ConsoleHostedService : BackgroundService
                                    or IOException)
         {
             // Console is already closed or redirected.
+        }
+        finally
+        {
+            _uiState.SetDashboardActive(false);
         }
     }
 
@@ -164,19 +217,53 @@ public sealed class ConsoleHostedService : BackgroundService
             statistics,
             _isPaused);
 
-        // Перемещаем курсор в начало и перерисовываем кадр.
-        // Полная очистка выполняется только при активации Dashboard.
-        AnsiConsole.Write(new ControlCode("\u001b[H"));
-        AnsiConsole.Write(frame);
+        if (Environment.TickCount64 >= _noticeUntil)
+            _notice = null;
 
-        // Удаляем возможные остатки предыдущего, более длинного кадра.
-        AnsiConsole.Write(new ControlCode("\u001b[0J"));
+        if (_confirmation.Prompt is { } prompt)
+            frame = new Rows(new Text(_language[prompt]),
+                new Text($"Enter — {_language["Common.Confirm"]}   Esc — {_language["Common.Cancel"]}"));
+        else if (_notice != null)
+            frame = new Rows(new Text(_language[_notice]), frame);
+
+        var width = Math.Max(1, Console.WindowWidth - 1);
+        var height = Math.Max(1, Console.WindowHeight - 1);
+        using var buffer = new StringWriter();
+        var console = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(buffer),
+            Ansi = _settingsService.Current.UseColors ? AnsiSupport.Yes : AnsiSupport.No
+        });
+        console.Profile.Width = width;
+        console.Write(frame);
+        var lines = buffer.ToString().ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+        var output = "\u001b[H" + string.Join("\u001b[K\r\n", lines.Take(height)) + "\u001b[J";
+        if (output != _previousFrame)
+        {
+            Console.Write(output);
+            _previousFrame = output;
+        }
+    }
+
+    private void Notify(string key)
+    {
+        _notice = key;
+        _noticeUntil = Environment.TickCount64 + 3000;
     }
 
     private async Task<bool> HandleActionAsync(
         ConsoleInputAction action,
         CancellationToken cancellationToken)
     {
+        _notice = null;
+        if (_confirmation.Prompt == null && _currentScreen == ScreenTypeEnum.Settings &&
+            _settingsScreen.ChangesDisplayMode(action))
+            action = ConsoleInputAction.ToggleDisplayMode;
+
+        action = _confirmation.Resolve(action);
+        if (action == ConsoleInputAction.None)
+            return false;
+
         if (_currentScreen == ScreenTypeEnum.Settings &&
             await _settingsScreen.HandleActionAsync(
                 action,
@@ -193,6 +280,9 @@ public sealed class ConsoleHostedService : BackgroundService
 
         switch (action)
         {
+            case ConsoleInputAction.ShowConnection:
+                return await OpenConnectionAsync(cancellationToken);
+
             case ConsoleInputAction.ShowHelp:
                 _currentScreen = ScreenTypeEnum.Help;
                 break;
@@ -215,12 +305,6 @@ public sealed class ConsoleHostedService : BackgroundService
 
             case ConsoleInputAction.TogglePause:
                 _isPaused = !_isPaused;
-
-                if (_isPaused)
-                {
-                    Render();
-                }
-
                 break;
 
             case ConsoleInputAction.ToggleLanguage:
@@ -248,18 +332,20 @@ public sealed class ConsoleHostedService : BackgroundService
 
             case ConsoleInputAction.ClearHistory:
                 _metricsCollector.ClearRequestHistory();
+                Notify("Dashboard.Cleared");
                 break;
 
             case ConsoleInputAction.ResetSettings:
                 try
                 {
-                    await _settingsService.ResetAsync();
+                    await _settingsService.ResetAsync(cancellationToken);
+                    Notify("Configuration.Reset");
                     _currentScreen = ScreenTypeEnum.Dashboard;
                     _isPaused = false;
                 }
-                catch
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
                 {
-                    // Keep the current UI state.
+                    Notify("Settings.SaveFailed");
                 }
 
                 break;
@@ -268,8 +354,6 @@ public sealed class ConsoleHostedService : BackgroundService
                 _lifetime.StopApplication();
                 return true;
 
-            // Navigation and editing actions are handled
-            // by concrete screens in the next stages.
             default:
                 break;
         }
@@ -286,11 +370,12 @@ public sealed class ConsoleHostedService : BackgroundService
             await _settingsService.SaveAsync(
                 update(_settingsService.Current),
                 cancellationToken);
+            Notify("Settings.Saved");
         }
         catch (Exception)
             when (!cancellationToken.IsCancellationRequested)
         {
-            // Keep the current UI state.
+            Notify("Settings.SaveFailed");
         }
     }
 }

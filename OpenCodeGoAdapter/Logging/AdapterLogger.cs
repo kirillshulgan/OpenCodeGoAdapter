@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Razor.TagHelpers;
+using Microsoft.Extensions.Options;
+using OpenCodeGoAdapter.UI;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Configuration.Enum;
 using System.Collections.Immutable;
@@ -21,16 +22,23 @@ public sealed class AdapterLogger
 
     private readonly Channel<AdapterLogEntry> _channel;
 
+    private readonly OpenCodeAdapterOptions _options;
+    private readonly ConsoleUiState _uiState;
+
     private long _sequence;
 
     private long _droppedEntries;
 
     public AdapterLogger(
         ConsoleSettingsService settingsService,
-        LogBuffer buffer)
+        LogBuffer buffer,
+        ConsoleUiState uiState,
+        IOptions<OpenCodeAdapterOptions> options)
     {
         _settingsService = settingsService;
         _buffer = buffer;
+        _uiState = uiState;
+        _options = options.Value;
 
         _channel = Channel.CreateBounded<AdapterLogEntry>(
             new BoundedChannelOptions(QueueCapacity)
@@ -139,7 +147,7 @@ public sealed class AdapterLogger
         {
             Level = level,
 
-            MessageKey = messageKey,
+            MessageKey = _options.ContainsSensitiveData(messageKey) ? "[redacted]" : messageKey,
 
             Arguments = PrepareArguments(arguments)
         };
@@ -163,11 +171,9 @@ public sealed class AdapterLogger
         {
             Level = level,
 
-            SessionId = RequestLogFormatter.Sanitize(
-                sessionId,
-                64),
+            SessionId = Limit(sessionId, 64),
 
-            MessageKey = messageKey,
+            MessageKey = _options.ContainsSensitiveData(messageKey) ? "[redacted]" : messageKey,
 
             Arguments = PrepareArguments(arguments)
         };
@@ -192,8 +198,7 @@ public sealed class AdapterLogger
         if (request.IsSuccessful)
         {
             if (request.IsModelRequest &&
-                !settings.Diagnostics.ShowModelRequests &&
-                settings.LogMode != LogModeEnum.Debug)
+                !settings.Diagnostics.ShowModelRequests)
             {
                 return;
             }
@@ -269,7 +274,8 @@ public sealed class AdapterLogger
 
             _buffer.Add(publishedEntry);
 
-            if (!_channel.Writer.TryWrite(publishedEntry))
+            // The dashboard reads the buffer. Do not replay its events after F8.
+            if (!_uiState.IsDashboardActive && !_channel.Writer.TryWrite(publishedEntry))
             {
                 Interlocked.Increment(
                     ref _droppedEntries);
@@ -302,7 +308,7 @@ public sealed class AdapterLogger
         };
     }
 
-    private static ImmutableArray<object?> PrepareArguments(
+    private ImmutableArray<object?> PrepareArguments(
         object?[]? arguments)
     {
         if (arguments is null || arguments.Length == 0)
@@ -313,7 +319,7 @@ public sealed class AdapterLogger
             .Select(argument => argument switch
             {
                 string text =>
-                    (object?)RequestLogFormatter.Sanitize(
+                    (object?)Limit(
                         text,
                         256),
 
@@ -334,10 +340,13 @@ public sealed class AdapterLogger
             .ToImmutableArray();
     }
 
-    private static string? Limit(
+    private string? Limit(
         string? value,
         int maxLength)
     {
+        if (value != null && _options.ContainsSensitiveData(value))
+            return "[redacted]";
+
         return value is null
             ? null
             : RequestLogFormatter.Sanitize(

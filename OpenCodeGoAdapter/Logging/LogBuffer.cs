@@ -1,4 +1,4 @@
-﻿using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Configuration;
 
 namespace OpenCodeGoAdapter.Logging;
 
@@ -14,6 +14,22 @@ public sealed class LogBuffer : IDisposable
     private readonly ConsoleSettingsService _settingsService;
 
     private int _capacity;
+    private AdapterLogEntry? _lastError;
+
+    public AdapterLogEntry? LastError
+    {
+        get
+        {
+            lock (_syncRoot)
+                return _lastError;
+        }
+    }
+
+    private void RemoveOldest()
+    {
+        if (ReferenceEquals(_entries.Dequeue(), _lastError))
+            _lastError = null;
+    }
 
     public LogBuffer(
         ConsoleSettingsService settingsService)
@@ -67,10 +83,12 @@ public sealed class LogBuffer : IDisposable
         {
             while (_entries.Count >= _capacity)
             {
-                _entries.Dequeue();
+                RemoveOldest();
             }
 
             _entries.Enqueue(entry);
+            if (entry.Level >= LogLevel.Error)
+                _lastError = entry;
         }
     }
 
@@ -109,6 +127,7 @@ public sealed class LogBuffer : IDisposable
         lock (_syncRoot)
         {
             _entries.Clear();
+            _lastError = null;
         }
     }
 
@@ -129,7 +148,7 @@ public sealed class LogBuffer : IDisposable
 
             while (_entries.Count > _capacity)
             {
-                _entries.Dequeue();
+                RemoveOldest();
             }
         }
     }

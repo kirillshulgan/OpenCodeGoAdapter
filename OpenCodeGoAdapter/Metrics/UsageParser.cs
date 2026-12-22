@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+using OpenCodeGoAdapter.Configuration;
+using System.Text.Json;
 
 namespace OpenCodeGoAdapter.Metrics;
 
@@ -68,7 +69,8 @@ public static class UsageParser
     /// </summary>
     public static bool TryParse(
         JsonElement root,
-        out TokenUsage usage)
+        out TokenUsage usage,
+        MetricsOptions? options = null)
     {
         usage = default;
 
@@ -86,7 +88,7 @@ public static class UsageParser
 
         return TryParseUsage(
             usageElement,
-            out usage);
+            out usage, options);
     }
 
     /// <summary>
@@ -94,7 +96,8 @@ public static class UsageParser
     /// </summary>
     public static bool TryParseUsage(
         JsonElement usageElement,
-        out TokenUsage usage)
+        out TokenUsage usage,
+        MetricsOptions? options = null)
     {
         usage = default;
 
@@ -103,24 +106,17 @@ public static class UsageParser
             return false;
         }
 
-        var inputTokens =
-            GetNonNegativeInt64(
-                usageElement,
-                "prompt_tokens")
-            ?? GetNonNegativeInt64(
-                usageElement,
-                "input_tokens");
+        var inputTokens = options is { InputTokens: false, CachedTokens: false }
+            ? null
+            : GetNonNegativeInt64(usageElement, "prompt_tokens")
+                ?? GetNonNegativeInt64(usageElement, "input_tokens");
 
-        var outputTokens =
-            GetNonNegativeInt64(
-                usageElement,
-                "completion_tokens")
-            ?? GetNonNegativeInt64(
-                usageElement,
-                "output_tokens");
+        var outputTokens = options is { OutputTokens: false, TokensPerSecond: false }
+            ? null
+            : GetNonNegativeInt64(usageElement, "completion_tokens")
+                ?? GetNonNegativeInt64(usageElement, "output_tokens");
 
-        var cachedTokens =
-            GetCachedTokens(usageElement);
+        var cachedTokens = options is { CachedTokens: false } ? null : GetCachedTokens(usageElement);
 
         // Cached tokens are a subset of the input tokens.
 

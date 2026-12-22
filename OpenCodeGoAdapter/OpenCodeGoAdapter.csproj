@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
 	<PropertyGroup>
 		<TargetFramework>net10.0</TargetFramework>
@@ -7,10 +7,13 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+	  <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
 	  <PackageReference Include="Spectre.Console" Version="0.57.2" />
 	</ItemGroup>
 
 	<ItemGroup>
+		<Content Remove="credentials.json;**/credentials.json;**/credentials.json.*.tmp" />
+		<Content Update="appsettings*.json;**/secrets.json;**/.env*" CopyToPublishDirectory="Never" />
 		<Content Update="consolesettings.json">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

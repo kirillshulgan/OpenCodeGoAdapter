@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Sessions;
 
@@ -114,11 +114,11 @@ public sealed class MetricsCollector : IDisposable
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        var options = _settingsService.Current.Metrics;
+        var settings = _settingsService.Current;
 
         var metrics = new RequestMetrics(
-            session,
-            options);
+            settings.Diagnostics.ShowInteractionId ? session : session with { InteractionId = null },
+            settings.Metrics);
 
         lock (_sync)
         {

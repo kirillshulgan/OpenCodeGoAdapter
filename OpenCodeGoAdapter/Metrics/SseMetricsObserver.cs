@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using OpenCodeGoAdapter.Logging;
@@ -36,7 +36,10 @@ public sealed class SseMetricsObserver
     private bool _hasData;
     private bool _skipLeadingLineFeed;
     private bool _isFirstLine = true;
-    private bool _sawChoices;
+    private const int MaxToolAliases = 4096;
+    private const int MaxToolIdChars = 256;
+    private bool _toolLimitExceeded;
+    private bool _sawDelta;
     private bool _completed;
 
     private bool _invalidEventDiagnosticWritten;
@@ -387,7 +390,7 @@ public sealed class SseMetricsObserver
         if (_metrics.Options.RequiresUsageInspection &&
             UsageParser.TryParse(
                 root,
-                out var usage))
+                out var usage, _metrics.Options))
         {
             _metrics.ApplyUsage(usage);
         }
@@ -407,17 +410,11 @@ public sealed class SseMetricsObserver
             return;
         }
 
-        _sawChoices = true;
-
         var choicePosition = 0;
 
         foreach (var choice in choices.EnumerateArray())
         {
-            var choiceKey = GetChoiceKey(
-                choice,
-                choicePosition);
-
-            choicePosition++;
+            var position = choicePosition++;
 
             if (choice.ValueKind != JsonValueKind.Object ||
                 !choice.TryGetProperty(
@@ -438,11 +435,12 @@ public sealed class SseMetricsObserver
                     arrivalSeconds);
             }
 
-            if (_metrics.Options.ToolCalls)
+            if (_metrics.Options.ToolCalls && !_toolLimitExceeded)
             {
+                _sawDelta = true;
                 ObserveToolCalls(
                     delta,
-                    choiceKey);
+                    GetChoiceKey(choice, position));
             }
         }
 
@@ -488,6 +486,11 @@ public sealed class SseMetricsObserver
                 idElement.ValueKind == JsonValueKind.String)
             {
                 var id = idElement.GetString();
+                if (id?.Length > MaxToolIdChars)
+                {
+                    StopCountingTools();
+                    return;
+                }
 
                 if (!string.IsNullOrWhiteSpace(id))
                 {
@@ -541,6 +544,17 @@ public sealed class SseMetricsObserver
                 continue;
             }
 
+            var newAliases = 0;
+            if (positionAlias != null && !_toolCallAliases.ContainsKey(positionAlias))
+                newAliases++;
+            if (idAlias != null && !_toolCallAliases.ContainsKey(idAlias))
+                newAliases++;
+            if (_toolCallAliases.Count + newAliases > MaxToolAliases)
+            {
+                StopCountingTools();
+                return;
+            }
+
             _toolCallKeys.Add(canonicalKey);
 
             if (positionAlias is not null)
@@ -557,9 +571,17 @@ public sealed class SseMetricsObserver
         }
     }
 
+    private void StopCountingTools()
+    {
+        _toolLimitExceeded = true;
+        _toolCallAliases.Clear();
+        _toolCallKeys.Clear();
+        _metrics.ClearToolCallCount();
+    }
+
     private void SetToolCallCount()
     {
-        if (_metrics.Options.ToolCalls && _sawChoices)
+        if (_metrics.Options.ToolCalls && _sawDelta && !_toolLimitExceeded)
         {
             _metrics.SetToolCallCount(
                 _toolCallKeys.Count);

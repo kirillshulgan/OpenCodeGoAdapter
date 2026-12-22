@@ -1,4 +1,4 @@
-﻿using OpenCodeGoAdapter.Logging;
+using OpenCodeGoAdapter.Logging;
 using OpenCodeGoAdapter.Sessions;
 
 namespace OpenCodeGoAdapter.Proxy;
@@ -16,11 +16,20 @@ public static class ProxyEndpoints
 
         endpoints.MapGet(
             "/health",
-            () => Results.Ok(new
+            async (HttpContext context, AdapterLogger logger) =>
             {
-                status = "ok",
-                version = applicationVersion
-            }));
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                await Results.Ok(new { status = "ok", version = applicationVersion })
+                    .ExecuteAsync(context);
+
+                logger.Request(new RequestLogData
+                {
+                    Method = context.Request.Method,
+                    Endpoint = "/health",
+                    StatusCode = context.Response.StatusCode,
+                    DurationSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds
+                });
+            });
 
         endpoints.MapGet(
             "/v1/models",
@@ -40,6 +49,7 @@ public static class ProxyEndpoints
             async (
                 HttpContext context,
                 SessionResolver sessionResolver,
+                IHostApplicationLifetime lifetime,
                 OpenCodeProxyService proxy,
                 AdapterLogger logger) =>
             {
@@ -48,7 +58,12 @@ public static class ProxyEndpoints
                 try
                 {
                     session = await sessionResolver.ResolveAsync(
-                        context);
+                        context, lifetime.ApplicationStopping);
+                }
+                catch (OperationCanceledException) when (lifetime.ApplicationStopping.IsCancellationRequested)
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    return;
                 }
                 catch (OperationCanceledException)
                     when (context.RequestAborted.IsCancellationRequested)

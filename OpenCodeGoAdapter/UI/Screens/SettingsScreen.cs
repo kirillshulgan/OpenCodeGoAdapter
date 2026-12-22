@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Razor.TagHelpers;
+using Microsoft.AspNetCore.Razor.TagHelpers;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Configuration.Enum;
 using OpenCodeGoAdapter.Localization;
@@ -10,7 +10,7 @@ namespace OpenCodeGoAdapter.UI.Screens;
 
 public sealed class SettingsScreen
 {
-    private sealed record SettingRow(string Label, string Value);
+    private sealed record SettingRow(string Id, string Label, string Value);
 
     private static readonly LogModeEnum[] LogModes =
     {
@@ -26,7 +26,7 @@ public sealed class SettingsScreen
 
     private int _selectedIndex;
     private int _scrollOffset;
-    private bool _saveFailed;
+    private bool? _saveFailed;
 
     public SettingsScreen(
         ConsoleSettingsService settings,
@@ -91,7 +91,9 @@ public sealed class SettingsScreen
                 $"{_localization["Settings.EditHint"]}[/]")
         };
 
-        if (_saveFailed)
+        if (_saveFailed == false)
+            content.Add(new Text(_localization["Settings.Saved"]));
+        else if (_saveFailed == true)
         {
             content.Add(new Markup(
                 $"[red]{_localization["Settings.SaveFailed"]}[/]"));
@@ -108,21 +110,21 @@ public sealed class SettingsScreen
         var rows = new List<SettingRow>
         {
             new(
-                _localization["Settings.Language"],
+                nameof(settings.Language), _localization["Settings.Language"],
                 settings.Language.ToUpperInvariant()),
 
             new(
-                _localization["Settings.LogMode"],
+                nameof(settings.LogMode), _localization["Settings.LogMode"],
                 _localization[$"LogMode.{settings.LogMode}"]),
 
             new(
-                _localization["Settings.DisplayMode"],
+                nameof(settings.DisplayMode), _localization["Settings.DisplayMode"],
                 _localization[$"DisplayMode.{settings.DisplayMode}"])
         };
 
         void AddMetric(string name, bool enabled)
         {
-            rows.Add(new SettingRow(
+            rows.Add(new SettingRow(name,
                 _localization[$"Metrics.{name}"],
                 _localization[
                     enabled ? "Common.Enabled" : "Common.Disabled"]));
@@ -140,14 +142,14 @@ public sealed class SettingsScreen
         AddMetric(nameof(metrics.Initiator), metrics.Initiator);
 
         rows.Add(new SettingRow(
-    _localization["Settings.UseColors"],
-    FormatEnabled(settings.UseColors)));
+            nameof(settings.UseColors), _localization["Settings.UseColors"],
+            FormatEnabled(settings.UseColors)));
 
         var diagnostics = settings.Diagnostics;
 
         void AddDiagnostic(string name, bool enabled)
         {
-            rows.Add(new SettingRow(
+            rows.Add(new SettingRow(name,
                 _localization[$"Diagnostics.{name}"],
                 FormatEnabled(enabled)));
         }
@@ -185,32 +187,38 @@ public sealed class SettingsScreen
             diagnostics.ShowSessionResolutionMethod);
 
         rows.Add(new SettingRow(
-            _localization["Settings.RefreshInterval"],
+            nameof(settings.RefreshIntervalMs), _localization["Settings.RefreshInterval"],
             $"{settings.RefreshIntervalMs} ms"));
 
         rows.Add(new SettingRow(
-            _localization["Settings.TimestampFormat"],
+            nameof(settings.TimestampFormat), _localization["Settings.TimestampFormat"],
             settings.TimestampFormat));
 
         rows.Add(new SettingRow(
-            _localization["Settings.MaxLogEntries"],
+            nameof(settings.MaxLogEntries), _localization["Settings.MaxLogEntries"],
             settings.MaxLogEntries.ToString()));
 
         rows.Add(new SettingRow(
-            _localization["Settings.MaxRequestHistory"],
+            nameof(settings.MaxRequestHistory), _localization["Settings.MaxRequestHistory"],
             settings.MaxRequestHistory.ToString()));
 
         rows.Add(new SettingRow(
-            _localization["Settings.MaxSessionHistory"],
+            nameof(settings.MaxSessionHistory), _localization["Settings.MaxSessionHistory"],
             settings.MaxSessionHistory.ToString()));
 
         return rows;
     }
 
+    public bool ChangesDisplayMode(ConsoleInputAction action) =>
+        action is (ConsoleInputAction.NavigateLeft or ConsoleInputAction.NavigateRight
+            or ConsoleInputAction.Activate or ConsoleInputAction.ToggleValue)
+        && GetRows()[_selectedIndex].Id == nameof(ConsoleSettings.DisplayMode);
+
     public async Task<bool> HandleActionAsync(
         ConsoleInputAction action,
         CancellationToken cancellationToken)
     {
+        _saveFailed = null;
         switch (action)
         {
             case ConsoleInputAction.NavigateUp:
@@ -259,19 +267,19 @@ public sealed class SettingsScreen
 
         var diagnostics = settings.Diagnostics;
 
-        var updated = _selectedIndex switch
+        var updated = GetRows()[_selectedIndex].Id switch
         {
-            0 => settings with
+            nameof(settings.Language) => settings with
             {
                 Language = settings.Language == "ru" ? "en" : "ru"
             },
 
-            1 => settings with
+            nameof(settings.LogMode) => settings with
             {
                 LogMode = GetNextLogMode(settings.LogMode, direction)
             },
 
-            2 => settings with
+            nameof(settings.DisplayMode) => settings with
             {
                 DisplayMode =
                     settings.DisplayMode == DisplayModeEnum.Dashboard
@@ -279,33 +287,33 @@ public sealed class SettingsScreen
                         : DisplayModeEnum.Dashboard
             },
 
-            3 => settings with { Metrics = metrics with { Model = !metrics.Model } },
-            4 => settings with { Metrics = metrics with { TTFT = !metrics.TTFT } },
-            5 => settings with { Metrics = metrics with { Duration = !metrics.Duration } },
-            6 => settings with { Metrics = metrics with { InputTokens = !metrics.InputTokens } },
-            7 => settings with { Metrics = metrics with { OutputTokens = !metrics.OutputTokens } },
-            8 => settings with { Metrics = metrics with { CachedTokens = !metrics.CachedTokens } },
-            9 => settings with { Metrics = metrics with { TokensPerSecond = !metrics.TokensPerSecond } },
-            10 => settings with { Metrics = metrics with { ToolCalls = !metrics.ToolCalls } },
-            11 => settings with { Metrics = metrics with { SessionId = !metrics.SessionId } },
-            12 => settings with { Metrics = metrics with { Initiator = !metrics.Initiator } },
+            nameof(metrics.Model) => settings with { Metrics = metrics with { Model = !metrics.Model } },
+            nameof(metrics.TTFT) => settings with { Metrics = metrics with { TTFT = !metrics.TTFT } },
+            nameof(metrics.Duration) => settings with { Metrics = metrics with { Duration = !metrics.Duration } },
+            nameof(metrics.InputTokens) => settings with { Metrics = metrics with { InputTokens = !metrics.InputTokens } },
+            nameof(metrics.OutputTokens) => settings with { Metrics = metrics with { OutputTokens = !metrics.OutputTokens } },
+            nameof(metrics.CachedTokens) => settings with { Metrics = metrics with { CachedTokens = !metrics.CachedTokens } },
+            nameof(metrics.TokensPerSecond) => settings with { Metrics = metrics with { TokensPerSecond = !metrics.TokensPerSecond } },
+            nameof(metrics.ToolCalls) => settings with { Metrics = metrics with { ToolCalls = !metrics.ToolCalls } },
+            nameof(metrics.SessionId) => settings with { Metrics = metrics with { SessionId = !metrics.SessionId } },
+            nameof(metrics.Initiator) => settings with { Metrics = metrics with { Initiator = !metrics.Initiator } },
 
-            13 => settings with { UseColors = !settings.UseColors },
+            nameof(settings.UseColors) => settings with { UseColors = !settings.UseColors },
 
-            14 => settings with { Diagnostics = diagnostics with { ShowModelRequests = !diagnostics.ShowModelRequests } },
-            15 => settings with { Diagnostics = diagnostics with { ShowHealthChecks = !diagnostics.ShowHealthChecks } },
-            16 => settings with { Diagnostics = diagnostics with { ShowInteractionId = !diagnostics.ShowInteractionId } },
-            17 => settings with { Diagnostics = diagnostics with { ShowFullSessionId = !diagnostics.ShowFullSessionId } },
-            18 => settings with { Diagnostics = diagnostics with { ShowResponseSize = !diagnostics.ShowResponseSize } },
-            19 => settings with { Diagnostics = diagnostics with { ShowRequestPath = !diagnostics.ShowRequestPath } },
-            20 => settings with { Diagnostics = diagnostics with { ShowResponseHeadersTime = !diagnostics.ShowResponseHeadersTime } },
-            21 => settings with { Diagnostics = diagnostics with { ShowSessionResolutionMethod = !diagnostics.ShowSessionResolutionMethod } },
+            nameof(diagnostics.ShowModelRequests) => settings with { Diagnostics = diagnostics with { ShowModelRequests = !diagnostics.ShowModelRequests } },
+            nameof(diagnostics.ShowHealthChecks) => settings with { Diagnostics = diagnostics with { ShowHealthChecks = !diagnostics.ShowHealthChecks } },
+            nameof(diagnostics.ShowInteractionId) => settings with { Diagnostics = diagnostics with { ShowInteractionId = !diagnostics.ShowInteractionId } },
+            nameof(diagnostics.ShowFullSessionId) => settings with { Diagnostics = diagnostics with { ShowFullSessionId = !diagnostics.ShowFullSessionId } },
+            nameof(diagnostics.ShowResponseSize) => settings with { Diagnostics = diagnostics with { ShowResponseSize = !diagnostics.ShowResponseSize } },
+            nameof(diagnostics.ShowRequestPath) => settings with { Diagnostics = diagnostics with { ShowRequestPath = !diagnostics.ShowRequestPath } },
+            nameof(diagnostics.ShowResponseHeadersTime) => settings with { Diagnostics = diagnostics with { ShowResponseHeadersTime = !diagnostics.ShowResponseHeadersTime } },
+            nameof(diagnostics.ShowSessionResolutionMethod) => settings with { Diagnostics = diagnostics with { ShowSessionResolutionMethod = !diagnostics.ShowSessionResolutionMethod } },
 
-            22 => settings with { RefreshIntervalMs = Math.Clamp(settings.RefreshIntervalMs + direction * 100, 100, 5000) },
-            23 => settings with { TimestampFormat = GetNextTimestampFormat(settings.TimestampFormat, direction) },
-            24 => settings with { MaxLogEntries = Math.Clamp(settings.MaxLogEntries + direction * 10, 10, 10000) },
-            25 => settings with { MaxRequestHistory = Math.Clamp(settings.MaxRequestHistory + direction * 10, 10, 10000) },
-            26 => settings with { MaxSessionHistory = Math.Clamp(settings.MaxSessionHistory + direction * 50, 10, 10000) },
+            nameof(settings.RefreshIntervalMs) => settings with { RefreshIntervalMs = Math.Clamp(settings.RefreshIntervalMs + direction * 100, 100, 5000) },
+            nameof(settings.TimestampFormat) => settings with { TimestampFormat = GetNextTimestampFormat(settings.TimestampFormat, direction) },
+            nameof(settings.MaxLogEntries) => settings with { MaxLogEntries = Math.Clamp(settings.MaxLogEntries + direction * 10, 10, 10000) },
+            nameof(settings.MaxRequestHistory) => settings with { MaxRequestHistory = Math.Clamp(settings.MaxRequestHistory + direction * 10, 10, 10000) },
+            nameof(settings.MaxSessionHistory) => settings with { MaxSessionHistory = Math.Clamp(settings.MaxSessionHistory + direction * 50, 10, 10000) },
 
             _ => settings
         };

@@ -1,4 +1,6 @@
-﻿using OpenCodeGoAdapter.Logging;
+using Microsoft.Extensions.Options;
+using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Logging;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -23,14 +25,16 @@ public sealed class SessionResolver
     private const string InitiatorHeader =
         "x-initiator";
 
+    private readonly OpenCodeAdapterOptions _options;
     private readonly AdapterLogger _logger;
 
     /// <summary>
     /// Initializes a new instance of the SessionResolver class.
     /// </summary>
-    public SessionResolver(AdapterLogger logger)
+    public SessionResolver(AdapterLogger logger, IOptions<OpenCodeAdapterOptions> options)
     {
         _logger = logger;
+        _options = options.Value;
     }
 
     /// <summary>
@@ -180,11 +184,17 @@ public sealed class SessionResolver
 
             ResolutionMethod = resolutionMethod,
 
-            InteractionId = interactionId,
+            InteractionId = SafeMetadata(interactionId),
 
-            Initiator = initiator,
+            Initiator = initiator?.ToLowerInvariant() switch
+            {
+                "user" => "user",
+                "agent" => "agent",
+                null => null,
+                _ => "other"
+            },
 
-            Model = model,
+            Model = SafeMetadata(model),
 
             MessageCount = messageCount,
 
@@ -411,5 +421,13 @@ public sealed class SessionResolver
 
         return new Guid(
             hash.AsSpan(0, 16)).ToString("D");
+    }
+
+    private string? SafeMetadata(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        return _options.ContainsSensitiveData(value) ? null : value;
     }
 }

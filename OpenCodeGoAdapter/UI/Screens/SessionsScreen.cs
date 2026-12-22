@@ -1,4 +1,4 @@
-﻿using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Metrics;
 using OpenCodeGoAdapter.UI;
@@ -29,28 +29,29 @@ public sealed class SessionsScreen
         _localization = localization;
     }
 
-    /// <summary>
-    /// The session currently selected for the future details view.
-    /// </summary>
-    public string? SelectedSessionId
-    {
-        get
-        {
-            var sessions = GetSessions();
+    private const int RequestPageSize = 6;
+    private int _requestOffset;
+    private bool _details;
 
-            return sessions.Count == 0
-                ? null
-                : sessions[NormalizeIndex(
-                    _selectedIndex,
-                    sessions.Count)].SessionId;
-        }
+    public string? SelectedSessionId { get; private set; }
+
+    private void RestoreSelection(List<SessionStatistics> sessions)
+    {
+        var index = sessions.FindIndex(s => s.SessionId == SelectedSessionId);
+        if (index >= 0)
+            _selectedIndex = index;
+
+        NormalizeSelection(sessions.Count);
+        SelectedSessionId = sessions.Count == 0 ? null : sessions[_selectedIndex].SessionId;
     }
 
     public IRenderable Render()
     {
-        var sessions = GetSessions();
-        NormalizeSelection(sessions.Count);
+        if (_details && SelectedSessionId is { } id)
+            return RenderDetails(id);
 
+        var sessions = GetSessions();
+        RestoreSelection(sessions);
         var table = new Table()
             .Border(TableBorder.Rounded)
             .Expand();
@@ -101,53 +102,93 @@ public sealed class SessionsScreen
 
     public bool HandleAction(ConsoleInputAction action)
     {
-        var count = GetSessions().Count;
-
-        switch (action)
+        if (_details)
         {
-            case ConsoleInputAction.NavigateUp:
-                if (count > 0)
-                {
-                    _selectedIndex =
-                        (_selectedIndex - 1 + count) % count;
-                }
-
+            if (action is ConsoleInputAction.Back or ConsoleInputAction.ShowSessions)
+            {
+                _details = false;
                 return true;
+            }
 
-            case ConsoleInputAction.NavigateDown:
-                if (count > 0)
-                {
-                    _selectedIndex =
-                        (_selectedIndex + 1) % count;
-                }
-
-                return true;
-
-            case ConsoleInputAction.PageUp:
-                if (count > 0)
-                {
-                    _selectedIndex = Math.Max(
-                        0,
-                        _selectedIndex - PageSize);
-                }
-
-                return true;
-
-            case ConsoleInputAction.PageDown:
-                if (count > 0)
-                {
-                    _selectedIndex = Math.Min(
-                        count - 1,
-                        _selectedIndex + PageSize);
-                }
-
-                return true;
-
-            default:
-                return false;
+            var delta = action switch
+            {
+                ConsoleInputAction.NavigateUp => -1,
+                ConsoleInputAction.NavigateDown => 1,
+                ConsoleInputAction.PageUp => -RequestPageSize,
+                ConsoleInputAction.PageDown => RequestPageSize,
+                _ => 0
+            };
+            _requestOffset = Math.Max(0, _requestOffset + delta);
+            return delta != 0;
         }
+
+        if (action == ConsoleInputAction.Activate)
+        {
+            _details = SelectedSessionId != null;
+            _requestOffset = 0;
+            return true;
+        }
+
+        var sessions = GetSessions();
+        RestoreSelection(sessions);
+        var count = sessions.Count;
+        if (count == 0)
+            return false;
+
+        var nextIndex = action switch
+        {
+            ConsoleInputAction.NavigateUp => (_selectedIndex + count - 1) % count,
+            ConsoleInputAction.NavigateDown => (_selectedIndex + 1) % count,
+            ConsoleInputAction.PageUp => Math.Max(0, _selectedIndex - PageSize),
+            ConsoleInputAction.PageDown => Math.Min(count - 1, _selectedIndex + PageSize),
+            _ => -1
+        };
+        if (nextIndex < 0)
+            return false;
+
+        _selectedIndex = nextIndex;
+        SelectedSessionId = sessions[_selectedIndex].SessionId;
+        return true;
     }
 
+    private IRenderable RenderDetails(string id)
+    {
+        var s = _metrics.GetSession(id);
+        if (s == null)
+            return new Text(_localization["Sessions.Expired"]);
+
+        var requests = _metrics.GetSessionRequests(id, _settings.Current.MaxRequestHistory);
+        _requestOffset = Math.Min(_requestOffset, Math.Max(0, requests.Count - RequestPageSize));
+        static string Number(double? value) => value?.ToString("0.##") ?? "—";
+
+        var table = new Table().Border(TableBorder.Rounded).Expand();
+        foreach (var column in _localization["Sessions.Columns"].Split('|'))
+            table.AddColumn(column);
+
+        foreach (var r in requests.Skip(_requestOffset).Take(RequestPageSize))
+        {
+            table.AddRow(
+                new Text(r.StartedAt.ToLocalTime().ToString(_settings.Current.TimestampFormat)),
+                new Text(r.Initiator ?? "—"),
+                new Text($"{r.Outcome} {r.StatusCode}"),
+                new Text($"{Number(r.InputTokens)}/{Number(r.OutputTokens)}"),
+                new Text(Number(r.DurationSeconds)),
+                new Text(Number(r.TTFTSeconds)),
+                new Text(Number(r.TokensPerSecond)));
+        }
+
+        var position = requests.Count == 0 ? "0/0" :
+            $"{_requestOffset + 1}–{Math.Min(requests.Count, _requestOffset + RequestPageSize)}/{requests.Count}";
+        return new Rows(
+            new Text($"{_localization["Sessions.Details"]}  {ShortId(id)}  {s.ResolutionMethod}", new Style(Color.Yellow)),
+            new Text($"{s.FirstRequestAt.LocalDateTime:G} → {s.LastRequestAt.LocalDateTime:G}   {DisplayText.Model(s.LastModel)}   {s.LastInitiator ?? "—"}"),
+            new Text($"{_localization["Sessions.Requests"]} {s.TotalRequests}   USER {s.UserRequests}   AGENT {s.AgentRequests}"),
+            new Text($"{_localization["Sessions.Outcomes"]}  {s.SuccessfulRequests}/{s.FailedRequests}/{s.CancelledRequests}/{s.TimedOutRequests}"),
+            new Text($"In/Out/Cache {Number(s.InputTokens)}/{Number(s.OutputTokens)}/{Number(s.CachedTokens)}   Tool Calls {Number(s.ToolCalls)}   {s.ResponseBytes:N0} B"),
+            new Text($"{_localization["Sessions.Averages"]}  {Number(s.AverageDurationSeconds)} / {Number(s.AverageTTFTSeconds)} / {Number(s.AverageTokensPerSecond)}"),
+            table,
+            new Text($"{position}  {_localization["Sessions.DetailHint"]}"));
+    }
     private List<SessionStatistics> GetSessions()
     {
         return _metrics
@@ -168,11 +209,11 @@ public sealed class SessionsScreen
                 session.LastRequestAt
                     .ToLocalTime()
                     .ToString(
-                        "MM-dd HH:mm:ss",
+                        _settings.Current.TimestampFormat,
                         CultureInfo.InvariantCulture),
                 style),
             Cell(ShortId(session.SessionId), style),
-            Cell(session.LastModel ?? "—", style),
+            Cell(DisplayText.Model(session.LastModel), style),
             Cell(
                 session.TotalRequests.ToString(
                     "N0",

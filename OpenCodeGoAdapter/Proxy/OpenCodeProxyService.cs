@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Options;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Logging;
 using OpenCodeGoAdapter.Metrics;
@@ -18,14 +18,17 @@ public sealed class OpenCodeProxyService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly OpenCodeAdapterOptions _options;
     private readonly AdapterLogger _logger;
+    private readonly CancellationToken _stopping;
     private readonly MetricsCollector _metricsCollector;
 
     public OpenCodeProxyService(
         IHttpClientFactory httpClientFactory,
         IOptions<OpenCodeAdapterOptions> options,
         AdapterLogger logger,
-        MetricsCollector metricsCollector)
+        MetricsCollector metricsCollector,
+        IHostApplicationLifetime lifetime)
     {
+        _stopping = lifetime.ApplicationStopping;
         _httpClientFactory = httpClientFactory;
         _options = options.Value;
         _logger = logger;
@@ -111,7 +114,7 @@ public sealed class OpenCodeProxyService
 
         using var timeout =
             CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken);
+                cancellationToken, _stopping);
 
         timeout.CancelAfter(
             TimeSpan.FromMinutes(
@@ -208,8 +211,7 @@ public sealed class OpenCodeProxyService
                 (metrics.Options.RequiresUsageInspection ||
                  metrics.Options.ToolCalls);
 
-            var inspectionLimit =
-                _options.MaxSseEventSize;
+            var inspectionLimit = _options.MaxJsonInspectionSize;
 
             if (response.Content.Headers.ContentLength
                 is long responseLength &&
@@ -332,6 +334,21 @@ public sealed class OpenCodeProxyService
             when (cancellationToken.IsCancellationRequested)
         {
             isCancelled = true;
+        }
+        catch (Exception ex) when (_stopping.IsCancellationRequested &&
+            ex is OperationCanceledException or IOException or HttpRequestException)
+        {
+            isCancelled = true;
+            if (context.Response.HasStarted)
+            {
+                isStreamAborted = true;
+                context.Abort();
+            }
+            else
+            {
+                upstreamStatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.StatusCode = upstreamStatusCode.Value;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -470,7 +487,7 @@ public sealed class OpenCodeProxyService
             if (metrics.Options.RequiresUsageInspection &&
                 UsageParser.TryParse(
                     root,
-                    out var usage))
+                    out var usage, metrics.Options))
             {
                 metrics.ApplyUsage(usage);
             }
