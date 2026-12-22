@@ -377,3 +377,5 @@ credentials.*.json
 /artifacts/
 /TestResults/
 /ChatHistory/
+
+/docs/.obsidian/workspace.json
