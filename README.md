@@ -1,8 +1,14 @@
 # OpenCode Go Adapter
 
-**[Скачать для Windows x64](https://github.com/kirillshulgan/OpenCodeGoAdapter/releases/download/v0.0.1/OpenCodeGoAdapter-0.0.1-win-x64.zip)** · [Версия 0.0.1](CHANGELOG.md) · [Документация](docs/00%20Старт.md) · [MIT](LICENSE.md)
+[![Сборка и тесты master](https://github.com/kirillshulgan/OpenCodeGoAdapter/actions/workflows/build.yml/badge.svg?branch=master&event=push)](https://github.com/kirillshulgan/OpenCodeGoAdapter/actions/workflows/build.yml?query=branch%3Amaster+event%3Apush)
+[![Версия 0.0.1](https://img.shields.io/badge/release-v0.0.1-087E72)](https://github.com/kirillshulgan/OpenCodeGoAdapter/releases/tag/v0.0.1)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-0969DA)](docs/UserGuide/Запуск.md)
+[![Лицензия MIT](https://img.shields.io/badge/license-MIT-475569)](LICENSE.md)
 
 Подключите **Visual Studio 2026** к **OpenCode Go** через локальный API Chat Completions. Адаптер передаёт потоковые ответы и вызовы инструментов, а в терминале показывает сессии, расход токенов, время до первого фрагмента и ошибки.
+
+**[Скачать ZIP для Windows x64](https://github.com/kirillshulgan/OpenCodeGoAdapter/releases/download/v0.0.1/OpenCodeGoAdapter-0.0.1-win-x64.zip)** · [Документация](docs/00%20Старт.md) · [История версий](CHANGELOG.md)
 
 ## Быстрый старт
 
