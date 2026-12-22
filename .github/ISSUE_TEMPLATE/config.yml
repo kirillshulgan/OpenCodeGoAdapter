@@ -6,5 +6,5 @@ contact_links:
     about: "Ознакомьтесь с документацией перед созданием нового Issue."
 
   - name: "🔒 Сообщить об уязвимости"
-    url: https://github.com/kirillshulgan/OpenCodeGoAdapter/security/advisories/new
+    url: https://github.com/kirillshulgan/OpenCodeGoAdapter/blob/master/SECURITY.md
     about: "Конфиденциально сообщить об обнаруженной уязвимости безопасности."

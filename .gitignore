@@ -378,4 +378,10 @@ credentials.*.json
 /TestResults/
 /ChatHistory/
 
-/docs/.obsidian/workspace.json
+# Personal Obsidian vault settings
+/docs/.obsidian/
+/OpenCodeGoAdapter/appsettings.Development.json
+/OpenCodeGoAdapter/consolesettings.Development.json
+
+# Release notes are documentation, not build output
+!/docs/Releases/
