@@ -1,0 +1,135 @@
+name: Build and test
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  build:
+    if: github.event.deleted != true
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read version and validate release tag
+        id: metadata
+        shell: pwsh
+        run: |
+          $project = [xml](Get-Content OpenCodeGoAdapter/OpenCodeGoAdapter.csproj -Raw)
+          $version = $project.Project.PropertyGroup.Version | Where-Object { $_ }
+          if ($version -isnot [string] -or $version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Expected a single project version X.Y.Z'
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Expected tag v$version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Select .NET 10 on this runner
+        shell: pwsh
+        run: |
+          if (!(Test-Path global.json)) {
+            '{"sdk":{"version":"10.0.100","rollForward":"latestFeature","allowPrerelease":false}}' |
+              Set-Content global.json
+          }
+          dotnet --version
+
+      - name: Build Release
+        run: dotnet build OpenCodeGoAdapter.slnx -c Release -warnaserror
+
+      - name: Unit and integration tests
+        run: dotnet test OpenCodeGoAdapter.slnx -c Release --no-build --logger "trx;LogFileName=adapter.trx" --results-directory TestResults
+
+      - name: Store test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults/*.trx
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Logging and metrics
+        run: dotnet run --project tests/LoggingChecks -c Release
+
+      - name: Console screens
+        run: dotnet run --project tests/ScreenChecks -c Release
+
+      - name: Package and verify Windows x64
+        shell: pwsh
+        run: |
+          ./Publish-Release.ps1
+          ./.github/scripts/Test-Package.ps1 -Version '${{ steps.metadata.outputs.version }}'
+
+      - name: Store verified release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: artifacts/${{ steps.metadata.outputs.version }}/single-file/OpenCodeGoAdapter-${{ steps.metadata.outputs.version }}-win-x64.zip*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created == true
+    runs-on: windows-2025
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+          path: package
+
+      - name: Create draft without replacing an existing release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cne "v$env:VERSION") { throw 'Unexpected release tag' }
+          $tags = gh api --paginate "repos/$repo/releases" --jq '.[].tag_name'
+          if ($LASTEXITCODE) { throw 'Could not list releases' }
+          if (@($tags) -contains $tag) {
+            Write-Host "Release or draft for $tag already exists. Skipping."
+            exit 0
+          }
+          $name = "OpenCodeGoAdapter-$env:VERSION-win-x64.zip"
+          $zip = "package/$name"
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content "$zip.sha256" -Raw).Trim() -cne "$hash  $name") { throw 'Checksum mismatch' }
+          $notes = @"
+          Для Windows x64 требуется ASP.NET Core Runtime 10. Распакуйте $name и запустите OpenCodeGoAdapter.exe.
+
+          [Инструкция](https://github.com/$repo/blob/$tag/README.md) · [Изменения](https://github.com/$repo/blob/$tag/CHANGELOG.md)
+
+          SHA-256 ($name) — $hash
+          "@
+          gh release create $tag $zip "$zip.sha256" --repo $repo --verify-tag --draft `
+            --title "OpenCode Go Adapter $env:VERSION" --notes $notes
+          if ($LASTEXITCODE) { throw 'Could not create release draft' }
