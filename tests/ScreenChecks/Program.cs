@@ -130,7 +130,7 @@ var keys = new[] { ConsoleKey.UpArrow, ConsoleKey.DownArrow, ConsoleKey.LeftArro
     ConsoleKey.RightArrow, ConsoleKey.PageUp, ConsoleKey.PageDown, ConsoleKey.Enter,
     ConsoleKey.Spacebar, ConsoleKey.Escape, ConsoleKey.F1, ConsoleKey.F2, ConsoleKey.F3,
     ConsoleKey.F4, ConsoleKey.F5, ConsoleKey.F6, ConsoleKey.F7, ConsoleKey.F8,
-    ConsoleKey.F9, ConsoleKey.F10, ConsoleKey.F11 };
+    ConsoleKey.F9, ConsoleKey.F10, ConsoleKey.F12 };
 var actions = new[] { NavigateUp, NavigateDown, NavigateLeft, NavigateRight, PageUp,
     PageDown, Activate, ToggleValue, Back, ShowHelp, ShowSettings, ShowSessions,
     ShowStatistics, ClearHistory, ToggleLanguage, TogglePause, ToggleDisplayMode,

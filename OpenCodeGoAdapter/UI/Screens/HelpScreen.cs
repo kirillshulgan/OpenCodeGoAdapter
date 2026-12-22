@@ -30,6 +30,12 @@ public sealed class HelpScreen(LocalizationService language)
         Line("Anchor");
         Line("Limitations");
         Line("Fallback");
+        lines.Add(new Rule(language["Help.VisualStudioTitle"]));
+        Line("VisualStudioProvider");
+        Line("VisualStudioEndpoint");
+        Line("VisualStudioUrl");
+        Line("VisualStudioKey");
+        Line("VisualStudioModel");
         return new Rows(lines);
     }
 }
