@@ -39,7 +39,11 @@ static string Frame(IRenderable view, int width = 110)
     var output = new StringWriter();
     var console = AnsiConsole.Create(new AnsiConsoleSettings
     {
-        Ansi = AnsiSupport.No, Out = new AnsiConsoleOutput(output)
+        // Test the plain-text layout independently of the CI host's terminal profile.
+        Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false },
+        Ansi = AnsiSupport.No,
+        ColorSystem = ColorSystemSupport.NoColors,
+        Out = new AnsiConsoleOutput(output)
     });
     console.Profile.Width = width;
     console.Write(view);
@@ -112,8 +116,14 @@ foreach (var locale in new[] { "ru", "en" })
                 ? dashboard.Render(metrics.GetStatistics(), false, width)
                 : renderer.Render(screen, metrics.GetStatistics(), false);
             var result = Frame(view, width);
-            Check(result.Trim().Length > 0 && result.Split('\n').All(line => line.TrimEnd().Length <= width),
-                $"{screen} {width}\n{result}");
+            Check(!string.IsNullOrWhiteSpace(result), $"Empty {screen} at width {width}");
+            foreach (var line in result.Split('\n'))
+            {
+                var length = line.TrimEnd().Length;
+                if (length > width)
+                    throw new InvalidOperationException(
+                        $"{locale} {screen}: {length} > {width}: {System.Text.Json.JsonSerializer.Serialize(line)}");
+            }
             Check(!result.Contains(new string('Я', 25)), "Model length");
         }
     }
