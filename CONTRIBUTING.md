@@ -28,3 +28,7 @@ dotnet run --project tests/ScreenChecks
 Оглавление находится в [docs/00 Старт.md](docs/00%20Старт.md). Инструкции для пользователей размещайте в `docs/UserGuide`, технические заметки в `docs/Development`, протоколы выпуска в `docs/Releases/<версия>`. Используйте относительные Markdown-ссылки с расширением `.md` и кодируйте пробелы как `%20`.
 
 В Git не включаются `docs/.obsidian/`, локальные файлы Development и результаты сборки в `artifacts/`. При необходимости меняйте параметры сервера через переменные окружения. Образец несекретных параметров хранится в [appsettings.json](OpenCodeGoAdapter/appsettings.json).
+
+## GitHub Actions
+
+[Проверки в GitHub Actions](docs/Development/GitHub%20Actions.md) выполняются при push и для pull request в master. Для обычной проверки тег не нужен. При создании нового тега vX.Y.Z версия должна совпадать с версией проекта. После проверки ZIP создаётся черновик релиза.

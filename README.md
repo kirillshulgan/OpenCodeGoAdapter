@@ -74,4 +74,4 @@ OpenCode Go Adapter v0.0.1  РАБОТАЕТ
 dotnet run --project OpenCodeGoAdapter --no-launch-profile
 ```
 
-[Архитектура](docs/Development/Архитектура.md) · [Тесты и участие в разработке](CONTRIBUTING.md) · [Планы](ROADMAP.md) · [Безопасность](SECURITY.md) · [Лицензии зависимостей](THIRD-PARTY-NOTICES.md)
+[Архитектура](docs/Development/Архитектура.md) · [Тесты и участие в разработке](CONTRIBUTING.md) · [GitHub Actions](docs/Development/GitHub%20Actions.md) · [Планы](ROADMAP.md) · [Безопасность](SECURITY.md) · [Лицензии зависимостей](THIRD-PARTY-NOTICES.md)
