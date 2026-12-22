@@ -1,4 +1,5 @@
 ﻿using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.UI;
 
 namespace OpenCodeGoAdapter.Logging;
 
@@ -13,27 +14,32 @@ public sealed class ConsoleLogWriter : BackgroundService
 
     private readonly ConsoleSettingsService _settingsService;
 
+    private readonly ConsoleUiState _uiState;
+
     public ConsoleLogWriter(
         AdapterLogger logger,
         RequestLogFormatter formatter,
-        ConsoleSettingsService settingsService)
+        ConsoleSettingsService settingsService,
+        ConsoleUiState uiState)
     {
         _logger = logger;
         _formatter = formatter;
         _settingsService = settingsService;
+        _uiState = uiState;
     }
 
-    protected override async Task ExecuteAsync(
-        CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
         {
-            await foreach (var entry in
-                _logger.Reader.ReadAllAsync(stoppingToken))
+            await foreach (var entry in _logger.Reader.ReadAllAsync(stoppingToken))
             {
                 try
                 {
-                    WriteEntry(entry);
+                    if (!_uiState.IsDashboardActive)
+                    {
+                        WriteEntry(entry);
+                    }
                 }
                 catch (IOException)
                 {
@@ -52,15 +58,13 @@ public sealed class ConsoleLogWriter : BackgroundService
                 }
             }
         }
-        catch (OperationCanceledException)
-            when (stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Штатное завершение фонового сервиса.
         }
     }
 
-    public override async Task StopAsync(
-        CancellationToken cancellationToken)
+    public override async Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.Complete();
 
@@ -70,12 +74,10 @@ public sealed class ConsoleLogWriter : BackgroundService
         {
             if (ExecuteTask is not null)
             {
-                await ExecuteTask.WaitAsync(
-                    cancellationToken);
+                await ExecuteTask.WaitAsync(cancellationToken);
             }
         }
-        catch (OperationCanceledException)
-            when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Истёк срок штатного завершения.
         }
@@ -89,16 +91,11 @@ public sealed class ConsoleLogWriter : BackgroundService
     {
         var settings = _settingsService.Current;
 
-        var timestamp = RequestLogFormatter.FormatTimestamp(
-            entry,
-            settings);
+        var timestamp = RequestLogFormatter.FormatTimestamp(entry, settings);
 
-        var level = RequestLogFormatter.GetLevelName(
-            entry.Level);
+        var level = RequestLogFormatter.GetLevelName(entry.Level);
 
-        var message = _formatter.FormatMessage(
-            entry,
-            settings);
+        var message = _formatter.FormatMessage(entry, settings);
 
         if (string.IsNullOrWhiteSpace(message))
             return;
@@ -126,10 +123,19 @@ public sealed class ConsoleLogWriter : BackgroundService
 
         var levelColor = GetLevelColor(entry.Level);
 
-        Console.WriteLine(
-            $"{timeColor}{timestamp}{reset} " +
+        var output = $"{timeColor}{timestamp}{reset} " +
             $"{levelColor}[{level}]{reset} " +
-            $"{message}");
+            $"{message}";
+
+        if (!settings.UseColors)
+        {
+            output = System.Text.RegularExpressions.Regex.Replace(
+                output,
+                @"\x1B\[[0-9;?]*[ -/]*[@-~]",
+                string.Empty);
+        }
+
+        Console.WriteLine(output);
     }
 
     private static string GetLevelColor(LogLevel level)

@@ -1,7 +1,7 @@
 {
   "SchemaVersion": 1,
   "Language": "ru",
-  "DisplayMode": "Dashboard",
+  "DisplayMode": "Console",
   "LogMode": "Normal",
   "UseColors": true,
   "RefreshIntervalMs": 500,
@@ -15,9 +15,9 @@
     "Duration": true,
     "InputTokens": true,
     "OutputTokens": true,
-    "CachedTokens": false,
+    "CachedTokens": true,
     "TokensPerSecond": true,
-    "ToolCalls": false,
+    "ToolCalls": true,
     "SessionId": true,
     "Initiator": true
   },
