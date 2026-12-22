@@ -1,5 +1,35 @@
-﻿namespace OpenCodeGoAdapter.UI.Screens;
+using OpenCodeGoAdapter.Localization;
+using Spectre.Console;
+using Spectre.Console.Rendering;
 
-public class HelpScreen
+namespace OpenCodeGoAdapter.UI.Screens;
+
+public sealed class HelpScreen(LocalizationService language)
 {
+    public IRenderable Render()
+    {
+        var lines = new List<IRenderable> { new Rule(language["Help.Title"]) };
+        void Line(string key) => lines.Add(new Text(language["Help." + key]));
+
+        Line("Screens");
+        Line("Actions");
+        Line("Controls");
+        Line("Navigation");
+        Line("Editing");
+        lines.Add(new Rule(language["Settings.LogMode"]));
+        Line("Modes");
+        Line("Diagnostics");
+        lines.Add(new Rule(language["Statistics.Title"]));
+        Line("Load");
+        Line("Outcomes");
+        Line("Tokens");
+        Line("Timing");
+        Line("Speed");
+        Line("Tools");
+        lines.Add(new Rule(language["Sessions.Title"]));
+        Line("Anchor");
+        Line("Limitations");
+        Line("Fallback");
+        return new Rows(lines);
+    }
 }

@@ -1,4 +1,4 @@
-﻿using OpenCodeGoAdapter.Localization;
+using OpenCodeGoAdapter.Localization;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,6 +13,7 @@ public sealed class ConsoleSettingsService : IDisposable
     private const string FileName = "consolesettings.json";
 
     private readonly string _settingsPath;
+    private readonly string _legacyPath;
 
     private readonly SemaphoreSlim _fileLock = new(1, 1);
 
@@ -45,15 +46,15 @@ public sealed class ConsoleSettingsService : IDisposable
     public ConsoleSettingsService(
         IHostEnvironment environment,
         ILogger<ConsoleSettingsService> logger,
-        LocalizationService localization)
+        LocalizationService localization,
+        ApplicationPaths? paths = null)
     {
         _logger = logger;
 
         _localization = localization;
 
-        _settingsPath = Path.Combine(
-            environment.ContentRootPath,
-            FileName);
+        _legacyPath = Path.Combine(environment.ContentRootPath, FileName);
+        _settingsPath = paths?.SettingsPath ?? _legacyPath;
     }
 
     /// <summary>
@@ -85,7 +86,8 @@ public sealed class ConsoleSettingsService : IDisposable
 
         try
         {
-            if (!File.Exists(_settingsPath))
+            var source = File.Exists(_settingsPath) ? _settingsPath : _legacyPath;
+            if (!File.Exists(source))
             {
                 loadedSettings =
                     ConsoleSettings.CreateDefault();
@@ -97,7 +99,7 @@ public sealed class ConsoleSettingsService : IDisposable
             else
             {
                 await using var stream = new FileStream(
-                    _settingsPath,
+                    source,
                     FileMode.Open,
                     FileAccess.Read,
                     FileShare.Read,
@@ -118,6 +120,8 @@ public sealed class ConsoleSettingsService : IDisposable
                 }
 
                 Validate(loadedSettings);
+                if (source != _settingsPath)
+                    await WriteFileAsync(loadedSettings, cancellationToken);
             }
 
             Volatile.Write(
@@ -280,12 +284,22 @@ public sealed class ConsoleSettingsService : IDisposable
                     cancellationToken);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-
-            File.Move(
-                temporaryPath,
-                _settingsPath,
-                overwrite: true);
+            // A Windows reader may briefly prevent replacement. Keep the old
+            // file intact and retry only access denied and sharing violations.
+            for (var attempt = 0; ; attempt++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    File.Move(temporaryPath, _settingsPath, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when (OperatingSystem.IsWindows() && attempt < 5 &&
+                    (ex is UnauthorizedAccessException || ex is IOException { HResult: unchecked((int)0x80070020) }))
+                {
+                    await Task.Delay(10 << attempt, cancellationToken);
+                }
+            }
         }
         finally
         {

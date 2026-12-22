@@ -1,5 +1,7 @@
 # OpenCode Go Adapter for Visual Studio 2026
 
+[Документация проекта](docs/00%20Старт.md) · Для Obsidian откройте папку `docs` как хранилище.
+
 Высокопроизводительный локальный шлюз-адаптер (Reverse Proxy), обеспечивающий интеграцию между **GitHub Copilot Chat в Visual Studio 2026** (механизм *Bring Your Own Model / Custom OpenAI Endpoint*) и API **OpenCode Go** (`https://opencode.ai/zen/go/v1/`).
 
 Адаптер автоматически управляет жизненным циклом сессий диалогов и преобразует запросы Visual Studio в контекстные сессии OpenCode (`x-opencode-session`) без необходимости установки сторонних VSIX-расширений.
@@ -67,29 +69,22 @@
 
 ## Установка и настройка
 
-### 1. Конфигурация (appsettings.json)
+### 1. Конфигурация
 
-Создайте или отредактируйте файл appsettings.json в корне проекта:
+При первом интерактивном запуске введи два разных ключа в мастере. F2 генерирует локальный ключ, Enter меняет выбранный параметр, F5 сохраняет. На Windows по умолчанию используется DPAPI текущего пользователя. Открытый JSON требует подтверждения. Оба режима сохраняют ключи в `%LOCALAPPDATA%\OpenCodeGoAdapter\credentials.json`.
 
-```json
-{
-  "Logging": {
-    "LogLevel": {
-      "Default": "Information",
-      "Microsoft.AspNetCore": "Warning",
-      "System.Net.Http": "Warning"
-    }
-  },
-  "OpenCodeAdapter": {
-    "ListenUrl": "http://127.0.0.1:5150",
-    "AdapterKey": "sk-local-adapter-secret-key-123",
-    "UpstreamApiKey": "your-actual-opencode-api-key",
-    "UpstreamBaseUrl": "https://opencode.ai/zen/go/v1/"
-  }
-}
+Управление подключением в обоих режимах консоли — **F11** или **Ctrl+K**. Изменения применяются к новым запросам без перезапуска. [Инструкция по настройке](docs/12%20Ключи%20и%20подключение.md).
+
+Для автоматизации можно задать ключи в PowerShell 7 перед запуском. Переменные окружения приоритетнее файла и не переносятся в него автоматически.
+
+```powershell
+$env:OpenCodeAdapter__AdapterKey = Read-Host 'Локальный ключ' -MaskInput
+$env:OpenCodeAdapter__UpstreamApiKey = Read-Host 'Ключ OpenCode Go' -MaskInput
 ```
 
-#### Описание параметров:
+В репозитории `OpenCodeGoAdapter/appsettings.json` содержит только несекретные параметры. В публикацию файлы `appsettings*.json` не копируются. Переопределения для опубликованной сборки задавай переменными окружения с префиксом `OpenCodeAdapter__`.
+
+#### Описание параметров
 
 | Параметр | Описание | Обязательный |
 | --- | --- | --- |
@@ -97,9 +92,8 @@
 | `AdapterKey` | Секретный токен для авторизации запросов от Visual Studio к локальному адаптеру. | **Да** |
 | `UpstreamApiKey` | Ваш API-ключ от сервиса OpenCode Go. | **Да** |
 | `UpstreamBaseUrl` | Базовый URL апстрим-сервиса OpenCode. | Нет (по умолч. `https://opencode.ai/zen/go/v1/`) |
-
-> ***Совет по безопасности:*** *В продакшене передавайте* `UpstreamApiKey` *через переменную окружения* `OpenCodeAdapter__UpstreamApiKey`. 
-*Для локальной разработки используйте .NET User Secrets.*
+| `MaxSseEventSize` | Лимит анализа одного SSE-события, байты | Нет, 1 МиБ |
+| `MaxJsonInspectionSize` | Лимит анализа обычного ответа JSON, байты | Нет, 1 МиБ |
 
 ### 2. Запуск адаптера
 
@@ -126,7 +120,7 @@ dotnet run -c Release
 
 3. Добавьте новую пользовательскую модель (**Add Custom Model / OpenAI-compatible endpoint**):
 - **Base URL / Endpoint:** `http://127.0.0.1:5150/v1`
-- **API Key:** значение поля `AdapterKey` из вашего `appsettings.json` (например, `sk-local-adapter-secret-key-123`).
+- **API Key** — локальный ключ из F11 или `OpenCodeAdapter__AdapterKey` без префикса Bearer.
 - **Model Name:** укажите поддерживаемую модель OpenCode (или выберите из списка `/v1/models`).
 
 4. Сохраните настройки и выберите добавленную модель в окне **Copilot Chat**.
@@ -261,7 +255,7 @@ Visual Studio автоматически внедряет системный т�
 
 | Код ошибки / Симптом | Причина | Способ устранения |
 | --- | --- | --- |
-| **401 Unauthorized** | Неверный или отсутствующий `AdapterKey` в запросе от Visual Studio. | Проверьте, что в настройках Custom Model в Visual Studio указан тот же ключ, что и в поле `OpenCodeAdapter:AdapterKey` файла `appsettings.json`. |
+| **401 Unauthorized** | Неверный или отсутствующий `AdapterKey` в запросе от Visual Studio. | Проверьте, что в настройках Custom Model в Visual Studio указан тот же ключ, что и в F11 или в переменной `OpenCodeAdapter__AdapterKey`. |
 | **502 Bad Gateway** | Ошибка подключения к серверу `opencode.ai` или недействительный `UpstreamApiKey`. | Проверьте интернет-соединение, доступность `https://opencode.ai/zen/go/v1/` и корректность API-ключа `UpstreamApiKey`. |
 | **504 Gateway Timeout** | Сервер OpenCode Go не ответил за отведенный таймаут (30 минут) или соединение зависло. | Проверьте статус сервиса OpenCode или уменьшите контекст запроса. |
 | **Случайный SessionId на каждый запрос** | Не удалось распарсить JSON тела запроса или в запросе отсутствует массив `messages`. | Включите подробный уровень логирования и проверьте структуру тела запроса. |

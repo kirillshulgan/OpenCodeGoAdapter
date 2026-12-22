@@ -1,4 +1,5 @@
-﻿using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Logging;
+using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Metrics;
 using Spectre.Console;
@@ -9,6 +10,8 @@ namespace OpenCodeGoAdapter.UI;
 
 public sealed class DashboardRenderer
 {
+    private readonly LogBuffer _buffer;
+    private readonly RequestLogFormatter _formatter;
     private readonly MetricsCollector _metrics;
     private readonly ConsoleSettingsService _settings;
     private readonly LocalizationService _localization;
@@ -16,8 +19,12 @@ public sealed class DashboardRenderer
     public DashboardRenderer(
         MetricsCollector metrics,
         ConsoleSettingsService settings,
-        LocalizationService localization)
+        LocalizationService localization,
+        LogBuffer buffer,
+        RequestLogFormatter formatter)
     {
+        _buffer = buffer;
+        _formatter = formatter;
         _metrics = metrics;
         _settings = settings;
         _localization = localization;
@@ -25,7 +32,7 @@ public sealed class DashboardRenderer
 
     public IRenderable Render(
         ApplicationStatistics statistics,
-        bool isPaused)
+        bool isPaused, int? width = null)
     {
         var summary = new Grid();
 
@@ -40,7 +47,7 @@ public sealed class DashboardRenderer
 
         AddSummaryRow(
             summary,
-            "Dashboard.Requests",
+            "Dashboard.TotalRequests",
             statistics.TotalRequests.ToString(),
             "Dashboard.Sessions",
             statistics.TrackedSessions.ToString());
@@ -51,18 +58,6 @@ public sealed class DashboardRenderer
             statistics.SuccessfulRequests.ToString(),
             "Dashboard.Errors",
             statistics.FailedRequests.ToString());
-
-        //var table = new Table()
-        //    .Border(TableBorder.Rounded)
-        //    .Expand();
-
-        //table.AddColumn(_localization["Dashboard.Time"]);
-        //table.AddColumn("Session");
-        //table.AddColumn("Type");
-        //table.AddColumn("Model");
-        //table.AddColumn("HTTP");
-        //table.AddColumn("Duration");
-        //table.AddColumn("Tokens");
 
         var requests = _metrics.GetRecentRequests(8);
 
@@ -79,7 +74,7 @@ public sealed class DashboardRenderer
             {
                 values.Add(
                     latest.TTFTSeconds is double ttft
-                        ? $"TTFT {ttft:F2}s"
+                        ? $"TTFT {ttft:F2} {_localization["Statistics.Seconds"]}"
                         : "TTFT —");
             }
 
@@ -87,20 +82,20 @@ public sealed class DashboardRenderer
             {
                 values.Add(
                     latest.TokensPerSecond is double speed
-                        ? $"{speed:F1} t/s"
-                        : "— t/s");
+                        ? $"{speed:F1} {_localization["Statistics.SpeedUnit"]}"
+                        : $"— {_localization["Statistics.SpeedUnit"]}");
             }
 
             if (enabledMetrics.CachedTokens)
             {
                 values.Add(
-                    $"CACHE {latest.CachedTokens?.ToString("N0") ?? "—"}");
+                    $"{_localization["Dashboard.Cache"]} {latest.CachedTokens?.ToString("N0") ?? "—"}");
             }
 
             if (enabledMetrics.ToolCalls)
             {
                 values.Add(
-                    $"TOOLS {latest.ToolCalls?.ToString() ?? "—"}");
+                    $"{_localization["Metrics.ToolCalls"]} {latest.ToolCalls?.ToString() ?? "—"}");
             }
 
             if (values.Count > 0)
@@ -110,33 +105,7 @@ public sealed class DashboardRenderer
             }
         }
 
-        //foreach (var request in requests)
-        //{
-        //    table.AddRow(
-        //        new Text(request.CompletedAt
-        //            .ToLocalTime()
-        //            .ToString("HH:mm:ss", CultureInfo.InvariantCulture)),
-        //        new Text(ShortId(request.SessionId)),
-        //        new Text(FormatInitiator(request.Initiator)),
-        //        new Text(request.Model ?? "—"),
-        //        new Text(request.StatusCode?.ToString() ?? "—"),
-        //        new Text($"{request.DurationSeconds:F2}s"),
-        //        new Text(FormatTokens(request)));
-        //}
-
-        //if (requests.Count == 0)
-        //{
-        //    table.AddRow(
-        //        new Markup($"[grey]{_localization["Dashboard.NoRequests"]}[/]"),
-        //        Text.Empty,
-        //        Text.Empty,
-        //        Text.Empty,
-        //        Text.Empty,
-        //        Text.Empty,
-        //        Text.Empty);
-        //}
-
-        var table = BuildRequestsTable(requests);
+        var table = BuildRequestsTable(requests, width ?? GetConsoleWidth());
 
         var status = isPaused
             ? $"[yellow]{_localization["Dashboard.Paused"]}[/]"
@@ -149,11 +118,13 @@ public sealed class DashboardRenderer
             summary,
             new Text(""),
             table,
+            _buffer.LastError is { } error
+                ? new Text($"{_localization["Logging.LastError"]} · {_formatter.FormatLine(error, _settings.Current)}",
+                    new Style(Color.Red))
+                : Text.Empty,
             performanceLine,
             new Text(""),
-            new Markup(
-                "[grey]F1 Help  F2 Settings  F3 Sessions  " +
-                "F4 Statistics  F7 Pause  F8 Console  F10 Exit[/]"));
+            new Text(_localization["Dashboard.Keys"]));
     }
 
     private void AddSummaryRow(
@@ -177,30 +148,15 @@ public sealed class DashboardRenderer
             : sessionId[..8];
     }
 
-    private static string FormatInitiator(string? initiator)
+    private string FormatInitiator(string? initiator)
     {
         return initiator?.ToLowerInvariant() switch
         {
             "user" => "USER",
             "agent" => "AGENT",
-            _ => "OTHER"
+            _ => _localization["Dashboard.Other"]
         };
     }
-
-    //private static string FormatTokens(
-    //    RequestMetricsSnapshot request)
-    //{
-    //    if (!request.InputTokens.HasValue &&
-    //        !request.OutputTokens.HasValue)
-    //    {
-    //        return "—";
-    //    }
-
-    //    var input = request.InputTokens?.ToString("N0") ?? "—";
-    //    var output = request.OutputTokens?.ToString("N0") ?? "—";
-
-    //    return $"↑{input} ↓{output}";
-    //}
 
     private static string FormatUptime(TimeSpan uptime)
     {
@@ -210,10 +166,10 @@ public sealed class DashboardRenderer
     }
 
     private IRenderable BuildRequestsTable(
-    IReadOnlyList<RequestMetricsSnapshot> requests)
+        IReadOnlyList<RequestMetricsSnapshot> requests, int width)
     {
         var options = _settings.Current.Metrics;
-        var width = GetConsoleWidth();
+
 
         var showInitiator =
             options.Initiator && width >= 80;
@@ -238,29 +194,29 @@ public sealed class DashboardRenderer
 
         if (showSession)
         {
-            headers.Add("Session");
+            headers.Add(_localization["Dashboard.Session"]);
         }
 
         if (showInitiator)
         {
-            headers.Add("Type");
+            headers.Add(_localization["Dashboard.Type"]);
         }
 
         if (showModel)
         {
-            headers.Add("Model");
+            headers.Add(_localization["Dashboard.Model"]);
         }
 
         headers.Add("HTTP");
 
         if (showDuration)
         {
-            headers.Add("Duration");
+            headers.Add(_localization["Dashboard.Duration"]);
         }
 
         if (showTokens)
         {
-            headers.Add("Tokens");
+            headers.Add(_localization["Dashboard.Tokens"]);
         }
 
         var table = new Table()
@@ -277,7 +233,7 @@ public sealed class DashboardRenderer
             var cells = new List<IRenderable>
         {
             new Text(request.CompletedAt.ToLocalTime()
-                .ToString("HH:mm:ss", CultureInfo.InvariantCulture))
+                .ToString(_settings.Current.TimestampFormat, CultureInfo.InvariantCulture))
         };
 
             if (showSession)
@@ -293,7 +249,7 @@ public sealed class DashboardRenderer
 
             if (showModel)
             {
-                cells.Add(new Text(request.Model ?? "—"));
+                cells.Add(new Text(DisplayText.Model(request.Model)));
             }
 
             cells.Add(new Text(
@@ -302,7 +258,7 @@ public sealed class DashboardRenderer
             if (showDuration)
             {
                 cells.Add(new Text(
-                    $"{request.DurationSeconds:F2}s"));
+                    $"{request.DurationSeconds:F2} {_localization["Statistics.Seconds"]}"));
             }
 
             if (showTokens)

@@ -1,3 +1,4 @@
+using OpenCodeGoAdapter.Credentials;
 using Microsoft.Extensions.Options;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Localization;
@@ -15,6 +16,16 @@ Console.OutputEncoding = Encoding.UTF8;
 const string applicationVersion = "1.1.0";
 
 var builder = WebApplication.CreateBuilder(args);
+var paths = builder.Configuration["data-directory"] is { Length: > 0 } directory
+    ? new ApplicationPaths(directory)
+    : ApplicationPaths.ForCurrentUser();
+var credentials = new CredentialService(new CredentialStore(paths),
+    Environment.GetEnvironmentVariable("OpenCodeAdapter__AdapterKey"),
+    Environment.GetEnvironmentVariable("OpenCodeAdapter__UpstreamApiKey"));
+builder.Services.AddSingleton(paths);
+builder.Services.AddSingleton(credentials);
+builder.Services.AddSingleton<ConnectionScreen>();
+builder.Services.AddSingleton<ConnectionTerminal>();
 
 
 // ============================================================
@@ -25,6 +36,7 @@ builder.Services
     .AddOptions<OpenCodeAdapterOptions>()
     .BindConfiguration(
         OpenCodeAdapterOptions.SectionName)
+    .PostConfigure(options => options.UseCredentials(credentials))
     .ValidateDataAnnotations()
     .Validate(
         options =>
@@ -44,6 +56,8 @@ builder.Services
         options =>
             options.UpstreamApiKey != "your-opencode-api-key",
         "Replace the example UpstreamApiKey with a real key.")
+    .Validate(o => CredentialService.IsValid(o.AdapterKey) && CredentialService.IsValid(o.UpstreamApiKey),
+        "Keys must contain only printable ASCII without whitespace.")
     .ValidateOnStart();
 
 var initialConfig = builder.Configuration
@@ -53,7 +67,19 @@ var initialConfig = builder.Configuration
 
 var listenUrl = initialConfig.ListenUrl;
 
-builder.WebHost.UseUrls(listenUrl);
+if (!OpenCodeAdapterOptions.IsValidListenUrl(listenUrl))
+    throw new InvalidOperationException("ListenUrl must be a valid HTTP loopback URL.");
+
+// Do not allow ASPNETCORE_URLS or Kestrel:Endpoints to add public listeners.
+var endpoint = new Uri(listenUrl);
+builder.WebHost.ConfigureKestrel(server =>
+{
+    server.Configure(new ConfigurationBuilder().Build(), reloadOnChange: false);
+    if (endpoint.Host == "localhost")
+        server.ListenLocalhost(endpoint.Port);
+    else
+        server.Listen(System.Net.IPAddress.Parse(endpoint.DnsSafeHost), endpoint.Port);
+});
 
 
 // ============================================================
@@ -62,11 +88,7 @@ builder.WebHost.UseUrls(listenUrl);
 
 builder.Logging.ClearProviders();
 
-builder.Logging.AddSimpleConsole(options =>
-{
-    options.SingleLine = true;
-    options.TimestampFormat = "HH:mm:ss ";
-});
+// The adapter provider is attached after console settings are loaded.
 
 
 // ============================================================
@@ -106,6 +128,8 @@ builder.Services.AddSingleton<DashboardRenderer>();
 builder.Services.AddSingleton<SettingsScreen>();
 
 builder.Services.AddSingleton<SessionsScreen>();
+builder.Services.AddSingleton<StatisticsScreen>();
+builder.Services.AddSingleton<HelpScreen>();
 
 
 // ============================================================
@@ -162,9 +186,7 @@ builder.Services
 // 5. Application initialization
 // ============================================================
 
-var app = builder.Build();
-
-var adapterOptions = app.Services.GetRequiredService<IOptions<OpenCodeAdapterOptions>>().Value;
+await using var app = builder.Build();
 
 var localization = app.Services.GetRequiredService<LocalizationService>();
 
@@ -176,18 +198,45 @@ consoleSettingsService.SettingsChanged += settings =>
 };
 
 await consoleSettingsService.LoadAsync();
+localization.SetLanguage(consoleSettingsService.Current.Language);
 
-var configuredLanguage = consoleSettingsService.Current.Language;
-
-if (!string.Equals(localization.CurrentLanguage, configuredLanguage, StringComparison.OrdinalIgnoreCase)
-    && localization.IsLanguageSupported(configuredLanguage))
+credentials.Load();
+if (credentials.ReadFailed)
 {
-    localization.SetLanguage(configuredLanguage);
+    Console.Error.WriteLine(localization["Connection.ReadFailed"]);
+    Console.Error.WriteLine(credentials.Location);
+    if (!credentials.Ready)
+    {
+        Environment.ExitCode = 1;
+        return;
+    }
+}
+
+if (!credentials.Ready)
+{
+    if (Console.IsInputRedirected || Console.IsOutputRedirected ||
+        (credentials.LocalFromEnvironment && !CredentialService.IsValid(credentials.LocalKey)) ||
+        (credentials.UpstreamFromEnvironment && !CredentialService.IsValid(credentials.UpstreamKey)) ||
+        (credentials.LocalFromEnvironment && credentials.UpstreamFromEnvironment))
+    {
+        Console.Error.WriteLine(localization["Connection.Missing"]);
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    var firstRun = app.Services.GetRequiredService<ConnectionScreen>();
+    if (!await firstRun.ShowAsync(true, listenUrl, CancellationToken.None))
+    {
+        Console.Clear();
+        return;
+    }
+    Console.Clear();
+    Console.WriteLine(localization["Connection.Saved"]);
 }
 
 var adapterLogger = app.Services.GetRequiredService<AdapterLogger>();
-
-var metricsCollector = app.Services.GetRequiredService<MetricsCollector>();
+app.Services.GetRequiredService<ILoggerFactory>()
+    .AddProvider(new AdapterLogProvider(adapterLogger));
 
 // ============================================================
 // 6. Application lifetime
@@ -203,6 +252,7 @@ app.Lifetime.ApplicationStarted.Register(() =>
     adapterLogger.Information("Startup.LoggingMode", localization[$"LogMode.{settings.LogMode}"]);
     adapterLogger.Information("Startup.Language", localization.CurrentLanguage.ToUpperInvariant());
     adapterLogger.Information("Application.Started");
+    adapterLogger.Information("Connection.Shortcut");
 });
 
 app.Lifetime.ApplicationStopping.Register(() =>

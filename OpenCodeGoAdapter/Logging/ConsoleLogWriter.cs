@@ -1,4 +1,4 @@
-﻿using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.UI;
 
 namespace OpenCodeGoAdapter.Logging;
@@ -36,10 +36,7 @@ public sealed class ConsoleLogWriter : BackgroundService
             {
                 try
                 {
-                    if (!_uiState.IsDashboardActive)
-                    {
-                        WriteEntry(entry);
-                    }
+                    _uiState.WriteWhenInactive(() => WriteEntry(entry));
                 }
                 catch (IOException)
                 {
@@ -91,6 +88,9 @@ public sealed class ConsoleLogWriter : BackgroundService
     {
         var settings = _settingsService.Current;
 
+        if (!settings.LogMode.IsEnabled(entry.Level))
+            return;
+
         var timestamp = RequestLogFormatter.FormatTimestamp(entry, settings);
 
         var level = RequestLogFormatter.GetLevelName(entry.Level);
@@ -126,14 +126,6 @@ public sealed class ConsoleLogWriter : BackgroundService
         var output = $"{timeColor}{timestamp}{reset} " +
             $"{levelColor}[{level}]{reset} " +
             $"{message}";
-
-        if (!settings.UseColors)
-        {
-            output = System.Text.RegularExpressions.Regex.Replace(
-                output,
-                @"\x1B\[[0-9;?]*[ -/]*[@-~]",
-                string.Empty);
-        }
 
         Console.WriteLine(output);
     }

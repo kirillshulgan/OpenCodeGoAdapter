@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Logging;
 using OpenCodeGoAdapter.Sessions;
@@ -166,6 +166,9 @@ public sealed class RequestMetrics
     private readonly SessionResolutionResult _session;
 
     private readonly MetricsOptions _options;
+
+    // Very short delivery bursts mostly measure buffering and scheduling jitter.
+    private const double MinimumSpeedWindowSeconds = 0.1;
 
     private double? _firstTokenSeconds;
 
@@ -358,6 +361,12 @@ public sealed class RequestMetrics
         ToolCalls = count;
     }
 
+    internal void ClearToolCallCount()
+    {
+        if (!_completed)
+            ToolCalls = null;
+    }
+
     /// <summary>
     /// Stops measurements and creates an immutable snapshot.
     /// </summary>
@@ -465,7 +474,7 @@ public sealed class RequestMetrics
             _lastTokenSeconds.Value -
             _firstTokenSeconds.Value;
 
-        if (generationSeconds <= 0)
+        if (generationSeconds < MinimumSpeedWindowSeconds)
         {
             return null;
         }

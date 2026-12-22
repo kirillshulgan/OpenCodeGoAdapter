@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+using OpenCodeGoAdapter.Credentials;
+using System.ComponentModel.DataAnnotations;
 
 namespace OpenCodeGoAdapter.Configuration;
 
@@ -7,6 +8,10 @@ namespace OpenCodeGoAdapter.Configuration;
 /// </summary>
 public sealed class OpenCodeAdapterOptions
 {
+    private CredentialService? _credentials;
+
+    public void UseCredentials(CredentialService service) => _credentials = service;
+
     public const string SectionName = "OpenCodeAdapter";
 
     /// <summary>
@@ -21,15 +26,21 @@ public sealed class OpenCodeAdapterOptions
     /// Используется для авторизации Visual Studio.
     /// </summary>
     [Required(ErrorMessage = "AdapterKey must be specified.")]
-    public string AdapterKey { get; set; } =
-        string.Empty;
+    public string AdapterKey
+    {
+        get => _credentials?.LocalKey ?? field;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// API-ключ OpenCode Go.
     /// </summary>
     [Required(ErrorMessage = "UpstreamApiKey must be specified.")]
-    public string UpstreamApiKey { get; set; } =
-        string.Empty;
+    public string UpstreamApiKey
+    {
+        get => _credentials?.UpstreamKey ?? field;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Базовый адрес API OpenCode Go.
@@ -68,6 +79,16 @@ public sealed class OpenCodeAdapterOptions
     [Range(4096, 16777216)]
     public int MaxSseEventSize { get; set; } = 1048576;
 
+    /// <summary>Maximum bytes inspected from a non-streaming response.</summary>
+    [Range(4096, 16777216)]
+    public int MaxJsonInspectionSize { get; set; } = 1048576;
+
+    public bool ContainsSensitiveData(string value) =>
+        (!string.IsNullOrEmpty(AdapterKey) && value.Contains(AdapterKey, StringComparison.Ordinal)) ||
+        (!string.IsNullOrEmpty(UpstreamApiKey) && value.Contains(UpstreamApiKey, StringComparison.Ordinal)) ||
+        value.Contains("Authorization", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("Bearer ", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Проверяет корректность локального адреса.
     /// </summary>
@@ -79,6 +100,7 @@ public sealed class OpenCodeAdapterOptions
                    out var uri)
                && uri.Scheme == Uri.UriSchemeHttp
                && uri.IsLoopback
+               && (uri.Host == "localhost" || uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6)
                && uri.Port > 0
                && string.IsNullOrEmpty(uri.UserInfo)
                && string.IsNullOrEmpty(uri.Query)

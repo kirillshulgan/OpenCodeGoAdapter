@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
 using OpenCodeGoAdapter.Configuration;
@@ -13,7 +13,7 @@ public sealed class AuthenticationMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly AdapterLogger _logger;
-    private readonly byte[] _expectedAuthorization;
+    private readonly OpenCodeAdapterOptions _options;
 
     public AuthenticationMiddleware(
         RequestDelegate next,
@@ -23,11 +23,7 @@ public sealed class AuthenticationMiddleware
         _next = next;
         _logger = logger;
 
-        var expected =
-            $"Bearer {options.Value.AdapterKey}";
-
-        _expectedAuthorization =
-            Encoding.UTF8.GetBytes(expected);
+        _options = options.Value;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -46,10 +42,9 @@ public sealed class AuthenticationMiddleware
         var actualAuthorization =
             Encoding.UTF8.GetBytes(authorization);
 
-        var isAuthorized =
-            CryptographicOperations.FixedTimeEquals(
-                actualAuthorization,
-                _expectedAuthorization);
+        var localKey = _options.AdapterKey;
+        var isAuthorized = localKey.Length > 0 && CryptographicOperations.FixedTimeEquals(
+            actualAuthorization, Encoding.UTF8.GetBytes($"Bearer {localKey}"));
 
         if (!isAuthorized)
         {

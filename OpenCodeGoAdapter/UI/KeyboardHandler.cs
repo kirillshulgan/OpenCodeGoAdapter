@@ -1,4 +1,4 @@
-﻿namespace OpenCodeGoAdapter.UI;
+namespace OpenCodeGoAdapter.UI;
 
 /// <summary>
 /// High-level console UI actions.
@@ -28,7 +28,8 @@ public enum ConsoleInputAction
     TogglePause,
     ToggleDisplayMode,
     ResetSettings,
-    ExitApplication
+    ExitApplication,
+    ShowConnection
 }
 
 /// <summary>
@@ -79,6 +80,9 @@ public sealed class KeyboardHandler
     /// </summary>
     public static ConsoleInputAction MapKey(ConsoleKeyInfo key)
     {
+        if (key.Key == ConsoleKey.K && key.Modifiers == ConsoleModifiers.Control)
+            return ConsoleInputAction.ShowConnection;
+
         return key.Key switch
         {
             ConsoleKey.UpArrow =>
@@ -137,6 +141,8 @@ public sealed class KeyboardHandler
 
             ConsoleKey.F10 =>
                 ConsoleInputAction.ExitApplication,
+
+            ConsoleKey.F11 => ConsoleInputAction.ShowConnection,
 
             _ => ConsoleInputAction.None
         };
