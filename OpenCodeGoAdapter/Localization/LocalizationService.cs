@@ -1,4 +1,4 @@
-﻿using System.Collections.Frozen;
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 
@@ -305,65 +305,24 @@ public sealed class LocalizationService
                 FrozenDictionary<string, string>>(
                     StringComparer.OrdinalIgnoreCase);
 
-        var directory = Path.Combine(
-            AppContext.BaseDirectory,
-            "Localization");
-
-        if (!Directory.Exists(directory))
+        const string prefix = "Localization.";
+        const string suffix = ".json";
+        var assembly = typeof(LocalizationService).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames())
         {
-            throw new DirectoryNotFoundException(
-                $"Localization directory not found: {directory}");
+            if (!name.StartsWith(prefix, StringComparison.Ordinal) ||
+                !name.EndsWith(suffix, StringComparison.Ordinal))
+                continue;
+
+            var language = name[prefix.Length..^suffix.Length].ToLowerInvariant();
+            using var stream = assembly.GetManifestResourceStream(name)
+                ?? throw new InvalidOperationException($"Missing resource: {name}");
+            var dictionary = LoadDictionary(stream);
+            if (dictionary.Count == 0)
+                throw new InvalidOperationException($"Empty localization: {language}");
+
+            translations.Add(language, dictionary);
         }
-
-        var files = Directory.EnumerateFiles(
-            directory,
-            "*.json",
-            SearchOption.TopDirectoryOnly);
-
-        foreach (var file in files)
-        {
-            var language = Path
-                .GetFileNameWithoutExtension(file)
-                .ToLowerInvariant();
-
-            try
-            {
-                var dictionary = LoadDictionary(file);
-
-                if (dictionary.Count == 0)
-                {
-                    _logger.LogWarning(
-                        "Empty localization dictionary: {Language}",
-                        language);
-
-                    continue;
-                }
-
-                translations[language] = dictionary;
-            }
-            catch (JsonException)
-            {
-                _logger.LogWarning(
-                    "Invalid localization JSON: {Language}",
-                    language);
-            }
-            catch (IOException ex)
-            {
-                _logger.LogWarning(
-                    "Cannot read localization file " +
-                    "{Language}: {ErrorType}",
-                    language,
-                    ex.GetType().Name);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                _logger.LogWarning(
-                    "Access to localization file denied: " +
-                    "{Language}",
-                    language);
-            }
-        }
-
         if (!translations.ContainsKey(DefaultLanguage))
         {
             throw new InvalidOperationException(
@@ -379,10 +338,8 @@ public sealed class LocalizationService
     /// Загружает отдельный JSON-словарь.
     /// </summary>
     private static FrozenDictionary<string, string>
-        LoadDictionary(string filePath)
+        LoadDictionary(Stream stream)
     {
-        using var stream = File.OpenRead(filePath);
-
         using var document = JsonDocument.Parse(
             stream,
             new JsonDocumentOptions

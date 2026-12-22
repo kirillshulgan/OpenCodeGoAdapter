@@ -18,8 +18,10 @@ public sealed class OpenCodeAdapterOptions
     /// Адрес локального HTTP-сервера.
     /// </summary>
     [Required]
-    public string ListenUrl { get; set; } =
-        "http://127.0.0.1:5150";
+    public string ListenUrl { get; set; } = DefaultListenUrl;
+
+    public const string DefaultListenUrl = "http://127.0.0.1:5150";
+    public string ApiBaseUrl => $"{ListenUrl.TrimEnd('/')}/v1";
 
     /// <summary>
     /// API-ключ локального адаптера.

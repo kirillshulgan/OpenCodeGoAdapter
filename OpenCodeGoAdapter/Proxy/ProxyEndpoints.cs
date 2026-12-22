@@ -9,8 +9,7 @@ namespace OpenCodeGoAdapter.Proxy;
 public static class ProxyEndpoints
 {
     public static IEndpointRouteBuilder MapProxyEndpoints(
-        this IEndpointRouteBuilder endpoints,
-        string applicationVersion)
+        this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
@@ -19,7 +18,7 @@ public static class ProxyEndpoints
             async (HttpContext context, AdapterLogger logger) =>
             {
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                await Results.Ok(new { status = "ok", version = applicationVersion })
+                await Results.Ok(new { status = "ok", version = AdapterVersion.Value })
                     .ExecuteAsync(context);
 
                 logger.Request(new RequestLogData

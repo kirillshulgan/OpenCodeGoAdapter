@@ -113,7 +113,7 @@ public sealed class DashboardRenderer
 
         return new Rows(
             new Markup(
-                $"OpenCode Go Adapter [grey]v1.1.0[/]  {status}"),
+                $"OpenCode Go Adapter [grey]v{AdapterVersion.Value}[/]  {status}"),
             new Text(""),
             summary,
             new Text(""),

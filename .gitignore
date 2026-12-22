@@ -372,3 +372,8 @@ FodyWeavers.xsd
 # Per-user adapter credentials
 credentials.json
 credentials.json.*.tmp
+credentials.json.*
+credentials.*.json
+/artifacts/
+/TestResults/
+/ChatHistory/
