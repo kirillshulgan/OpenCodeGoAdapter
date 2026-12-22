@@ -62,7 +62,7 @@ static async Task Run(string root)
     factory.AddProvider(new AdapterLogProvider(log));
     var system = factory.CreateLogger("Microsoft.AspNetCore.Test");
     app.UseMiddleware<AuthenticationMiddleware>();
-    app.MapProxyEndpoints("test");
+    app.MapProxyEndpoints();
     await app.StartAsync();
     using var client = new HttpClient(new HttpClientHandler { UseProxy = false })
     {

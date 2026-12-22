@@ -39,7 +39,7 @@ public sealed class ProxyTests : TestApp
         await _provider.StartAsync();
         ProviderAddress = new Uri(_provider.Urls.Single() + "/v1/");
         App.UseMiddleware<AuthenticationMiddleware>();
-        App.MapProxyEndpoints("test");
+        App.MapProxyEndpoints();
         await Settings.SaveAsync(Settings.Current with { Metrics = new() { ToolCalls = true, CachedTokens = true } });
         await App.StartAsync();
         _client.BaseAddress = new Uri(App.Urls.Single());
@@ -94,6 +94,8 @@ public sealed class ProxyTests : TestApp
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         using var health = await _client.GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        var payload = await health.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(OpenCodeGoAdapter.AdapterVersion.Value, payload.GetProperty("version").GetString());
         Assert.Empty(_received);
         Assert.Equal(0, Metrics.HistoryCount);
     }

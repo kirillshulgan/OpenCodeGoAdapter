@@ -1,7 +1,5 @@
-﻿using Microsoft.AspNetCore.Razor.TagHelpers;
 using OpenCodeGoAdapter.Configuration.Enum;
 using System.ComponentModel.DataAnnotations;
-using System.Text.Json.Serialization;
 
 namespace OpenCodeGoAdapter.Configuration;
 

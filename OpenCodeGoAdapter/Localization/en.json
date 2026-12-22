@@ -263,7 +263,7 @@
   "Help.VisualStudioTitle": "Adding to Visual Studio 2026",
   "Help.VisualStudioProvider": "Tools → Options → GitHub → Copilot → Custom Models → Add a model.",
   "Help.VisualStudioEndpoint": "OpenAI-compatible provider, Chat Completions protocol.",
-  "Help.VisualStudioUrl": "Base URL: http://127.0.0.1:5150/v1",
+  "Help.VisualStudioUrl": "Base URL: {0}",
   "Help.VisualStudioKey": "API Key — the local key from F12, without Bearer.",
   "Help.VisualStudioModel": "Pick the Model ID from /v1/models and select the model in Agent (Preview).",
 

@@ -1,7 +1,6 @@
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Metrics;
-using OpenCodeGoAdapter.UI;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 using System.Globalization;

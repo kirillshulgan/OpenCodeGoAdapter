@@ -1,10 +1,12 @@
+using Microsoft.Extensions.Options;
+using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Localization;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
 namespace OpenCodeGoAdapter.UI.Screens;
 
-public sealed class HelpScreen(LocalizationService language)
+public sealed class HelpScreen(LocalizationService language, IOptions<OpenCodeAdapterOptions> options)
 {
     public IRenderable Render()
     {
@@ -33,7 +35,7 @@ public sealed class HelpScreen(LocalizationService language)
         lines.Add(new Rule(language["Help.VisualStudioTitle"]));
         Line("VisualStudioProvider");
         Line("VisualStudioEndpoint");
-        Line("VisualStudioUrl");
+        lines.Add(new Text(language.Format("Help.VisualStudioUrl", options.Value.ApiBaseUrl)));
         Line("VisualStudioKey");
         Line("VisualStudioModel");
         return new Rows(lines);

@@ -15,6 +15,7 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
     ContentRootPath = temp.FullName
 });
+builder.Services.Configure<OpenCodeAdapterOptions>(o => o.ListenUrl = "http://127.0.0.1:39812/");
 builder.Services.AddSingleton<LocalizationService>();
 builder.Services.AddSingleton<ConsoleSettingsService>();
 builder.Services.AddSingleton<MetricsCollector>();
@@ -67,6 +68,8 @@ foreach (var locale in new[] { "ru", "en" })
     var renderer = host.Services.GetRequiredService<ConsoleRenderer>();
     string Screen(ScreenTypeEnum screen) => Frame(renderer.Render(screen, metrics.GetStatistics(), false));
     var help = Screen(ScreenTypeEnum.Help);
+    Check(help.Contains("F12") && help.Contains("http://127.0.0.1:39812/v1"), "Connection help");
+    Check(Screen(ScreenTypeEnum.Dashboard).Contains("v" + OpenCodeGoAdapter.AdapterVersion.Value), "Version");
     Check(help.Contains(language["Help.Title"]) && help.Contains("TTFT") &&
         help.Contains("Conversation Anchor") && help.Contains("F10") && !help.Contains("Help."), help);
     var empty = Screen(ScreenTypeEnum.Statistics);

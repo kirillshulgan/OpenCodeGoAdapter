@@ -86,44 +86,20 @@ public sealed class ConsoleSettingsService : IDisposable
 
         try
         {
-            var source = File.Exists(_settingsPath) ? _settingsPath : _legacyPath;
-            if (!File.Exists(source))
-            {
-                loadedSettings =
-                    ConsoleSettings.CreateDefault();
+            var hasProfile = File.Exists(_settingsPath);
+            var source = hasProfile ? _settingsPath : _legacyPath;
+            await using Stream stream = File.Exists(source)
+                ? File.OpenRead(source)
+                : typeof(ConsoleSettingsService).Assembly.GetManifestResourceStream(FileName)
+                    ?? throw new InvalidOperationException($"Missing resource: {FileName}");
 
-                await WriteFileAsync(
-                    loadedSettings,
-                    cancellationToken);
-            }
-            else
-            {
-                await using var stream = new FileStream(
-                    source,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.Read,
-                    bufferSize: 4096,
-                    useAsync: true);
+            loadedSettings = await JsonSerializer.DeserializeAsync<ConsoleSettings>(
+                stream, JsonOptions, cancellationToken)
+                ?? throw new JsonException("Console settings cannot be null.");
 
-                loadedSettings =
-                    await JsonSerializer.DeserializeAsync<
-                        ConsoleSettings>(
-                            stream,
-                            JsonOptions,
-                            cancellationToken);
-
-                if (loadedSettings is null)
-                {
-                    throw new JsonException(
-                        "Console settings cannot be null.");
-                }
-
-                Validate(loadedSettings);
-                if (source != _settingsPath)
-                    await WriteFileAsync(loadedSettings, cancellationToken);
-            }
-
+            Validate(loadedSettings);
+            if (!hasProfile)
+                await WriteFileAsync(loadedSettings, cancellationToken);
             Volatile.Write(
                 ref _current,
                 loadedSettings);
