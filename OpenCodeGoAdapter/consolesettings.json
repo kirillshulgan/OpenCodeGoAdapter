@@ -1,7 +1,7 @@
 {
   "SchemaVersion": 1,
   "Language": "ru",
-  "DisplayMode": "Console",
+  "DisplayMode": "Dashboard",
   "LogMode": "Normal",
   "UseColors": true,
   "RefreshIntervalMs": 500,

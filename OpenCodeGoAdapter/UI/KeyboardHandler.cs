@@ -142,7 +142,7 @@ public sealed class KeyboardHandler
             ConsoleKey.F10 =>
                 ConsoleInputAction.ExitApplication,
 
-            ConsoleKey.F11 => ConsoleInputAction.ShowConnection,
+            ConsoleKey.F12 => ConsoleInputAction.ShowConnection,
 
             _ => ConsoleInputAction.None
         };

@@ -204,6 +204,6 @@ public sealed class CredentialTests : TestApp
         var reloaded = Service();
         reloaded.Load();
         Assert.Equal("new-local", reloaded.LocalKey);
-        Assert.Equal(ConsoleInputAction.ShowConnection, KeyboardHandler.MapKey(new ConsoleKeyInfo('\0', F11, false, false, false)));
+        Assert.Equal(ConsoleInputAction.ShowConnection, KeyboardHandler.MapKey(new ConsoleKeyInfo('\0', F12, false, false, false)));
     }
 }
