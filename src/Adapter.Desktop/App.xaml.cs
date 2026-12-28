@@ -30,6 +30,7 @@ public partial class App : Application
         Set("AccentInk", "#006B58", "#78E6C7");
         Set("StatusBrush", "#D8F4EB", "#1D493F");
         Set("ErrorBrush", "#AD3038", "#FFA7AA");
+        Set("WarningBrush", "#905300", "#F4C574");
     }
 
     protected override void OnExit(ExitEventArgs e)

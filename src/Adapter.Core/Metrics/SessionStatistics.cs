@@ -7,6 +7,8 @@ namespace OpenCodeGoAdapter.Metrics;
 /// </summary>
 public sealed record SessionStatistics
 {
+    /// <summary>First retained accumulator request. Changes if an evicted conversation is recreated.</summary>
+    public Guid RecordId { get; init; }
     public required string SessionId { get; init; }
     public string? Profile { get; init; }
 

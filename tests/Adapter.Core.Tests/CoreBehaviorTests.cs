@@ -168,6 +168,14 @@ public sealed class CoreBehaviorTests : CoreFixture
         Assert.True(manager.ChangePool(identity, key, PoolAction.Add, "backup", "secret-B").Succeeded);
         var backup = live[0].Settings.KeyEnvs.Last();
         Assert.True(manager.ChangePool(identity, backup, PoolAction.Pin).Succeeded);
+        var original = live[0].Keys[1];
+        Assert.True(manager.ChangePool(identity, backup, PoolAction.Rename, " Standby ").Succeeded);
+        Assert.Same(original, live[0].Keys[1]);
+        Assert.Equal("Standby", manager.Read()[0].Settings.Alias(1));
+        foreach (var invalidAlias in new[] { " ", new string('a', 49), original.Secret, live[0].LocalKey })
+            Assert.False(manager.ChangePool(identity, backup, PoolAction.Rename, invalidAlias).Succeeded);
+        Assert.False(manager.ChangePool(identity, backup, PoolAction.Replace, "same", "same").Succeeded);
+        Assert.Equal("Standby", manager.Read()[0].Settings.Alias(1));
         Assert.Equal("secret-B", manager.Read()[0].Candidates().Single().Secret);
         var invalid = manager.ChangePool(identity, backup, PoolAction.Toggle);
         Assert.False(invalid.Succeeded);

@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:local="clr-namespace:Adapter.Desktop"
         xmlns:charts="clr-namespace:LiveChartsCore.SkiaSharpView.WPF;assembly=LiveChartsCore.SkiaSharpView.WPF"
         Title="{Binding Title}" Width="1060" Height="750" MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource SurfaceBrush}"
@@ -61,11 +62,20 @@
                     <ListBoxItem AutomationProperties.AutomationId="Overview" AutomationProperties.Name="{Binding [Overview]}">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE80F;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Overview]}"/></StackPanel>
                     </ListBoxItem>
+                    <ListBoxItem AutomationProperties.AutomationId="Profiles" AutomationProperties.Name="{Binding [Profiles]}">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE716;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Profiles]}"/></StackPanel>
+                    </ListBoxItem>
                     <ListBoxItem AutomationProperties.AutomationId="Activity" AutomationProperties.Name="{Binding [Activity]}">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9D9;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Activity]}"/></StackPanel>
                     </ListBoxItem>
                     <ListBoxItem AutomationProperties.AutomationId="Settings" AutomationProperties.Name="{Binding [Settings]}">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Settings]}"/></StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem AutomationProperties.AutomationId="History" AutomationProperties.Name="{Binding [HistorySessions]}">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE823;" Margin="0,3,12,0"/><TextBlock Text="{Binding [HistorySessions]}"/></StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem AutomationProperties.AutomationId="Statistics" AutomationProperties.Name="{Binding [Statistics]}">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9D2;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Statistics]}"/></StackPanel>
                     </ListBoxItem>
                 </ListBox>
             </DockPanel>
@@ -153,13 +163,82 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                    <Border x:Name="ActivityPage" Style="{StaticResource Card}" Visibility="Collapsed">
-                        <StackPanel>
-                            <TextBlock Text="{Binding [NoEventsHint]}" Margin="0,0,0,14" Style="{StaticResource Muted}"/>
-                            <ItemsControl ItemsSource="{Binding Events}" ItemTemplate="{StaticResource Event}"/>
-                            <TextBlock Text="{Binding [EmptyEvents]}" Visibility="{Binding NoEvents,Converter={StaticResource Visible}}"/>
-                        </StackPanel>
-                    </Border>
+                    <StackPanel x:Name="ProfilesPage" Visibility="Collapsed" IsEnabled="{Binding CanEditProfiles}">
+                        <TextBlock Text="{Binding [ProfilesLoading]}" Style="{StaticResource Muted}" Margin="0,0,0,10"
+                                   Visibility="{Binding ProfilesLoading,Converter={StaticResource Visible}}"/>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,14" Visibility="{Binding RestartPending,Converter={StaticResource Visible}}">
+                            <DockPanel>
+                                <ui:Button x:Name="ApplyProfiles" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Appearance="Primary" Content="{Binding [Restart]}" Command="{Binding ControlCommand}" CommandParameter="Restart"/>
+                                <TextBlock Text="{Binding [ProfileRestartHint]}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <WrapPanel Margin="0,0,0,6">
+                            <ui:Button x:Name="NewProfile" Margin="0,0,8,8" Appearance="Primary" Content="{Binding [ProfileNew]}" Command="{Binding EditProfileCommand}"/>
+                            <ui:Button x:Name="ImportProfile" Margin="0,0,8,8" Appearance="Secondary" Content="{Binding [ProfileImport]}" Command="{Binding ImportProfileCommand}" Visibility="{Binding CanImport,Converter={StaticResource Visible}}"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding ProfileNotice, TargetNullValue=''}" AutomationProperties.AutomationId="ProfileNotice" Margin="0,0,0,10" TextWrapping="Wrap" Foreground="{DynamicResource AccentInk}">
+                            <TextBlock.Style><Style TargetType="TextBlock">
+                                <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+                            </Style></TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding ProfileError, TargetNullValue=''}" AutomationProperties.AutomationId="ProfileError" Style="{StaticResource ErrorText}" Margin="0,0,0,10"/>
+                        <Border Style="{StaticResource Card}" Visibility="{Binding ProfilesUnreadable,Converter={StaticResource Visible}}">
+                            <TextBlock Text="{Binding [ProfilesUnreadable]}" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"/>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Visibility="{Binding NoProfiles,Converter={StaticResource Visible}}">
+                            <TextBlock Text="{Binding [ProfileEmpty]}" Style="{StaticResource Muted}" FontSize="14"/>
+                        </Border>
+                        <ItemsControl x:Name="ProfileList" ItemsSource="{Binding Profiles}" Focusable="False">
+                            <ItemsControl.ItemTemplate><DataTemplate>
+                                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <WrapPanel>
+                                            <TextBlock Text="{Binding Label}" Style="{StaticResource Heading}" TextWrapping="Wrap" Margin="0,0,10,4"/>
+                                            <Border Background="{DynamicResource StatusBrush}" CornerRadius="10" Padding="8,2" Margin="0,0,8,4" VerticalAlignment="Center" Visibility="{Binding Pending,Converter={StaticResource Visible}}">
+                                                <TextBlock Text="{Binding DataContext[ProfilePending], RelativeSource={RelativeSource AncestorType=Window}}" FontSize="12" Foreground="{DynamicResource AccentInk}"/>
+                                            </Border>
+                                            <Border Background="{DynamicResource EdgeBrush}" CornerRadius="10" Padding="8,2" Margin="0,0,8,4" VerticalAlignment="Center">
+                                                <Border.Style><Style TargetType="Border">
+                                                    <Style.Triggers><DataTrigger Binding="{Binding Enabled}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                </Style></Border.Style>
+                                                <TextBlock Text="{Binding DataContext[ProfileOff], RelativeSource={RelativeSource AncestorType=Window}}" FontSize="12" Foreground="{DynamicResource InkBrush}"/>
+                                            </Border>
+                                        </WrapPanel>
+                                        <TextBox Text="{Binding Url, Mode=OneWay}" FontFamily="Consolas" IsReadOnly="True" TextWrapping="Wrap" Padding="0,4" Background="Transparent" BorderThickness="0"/>
+                                        <TextBlock Text="{Binding Upstream}" Style="{StaticResource Muted}" FontFamily="Consolas"/>
+                                        <TextBlock Text="{Binding Details}" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                        <WrapPanel Margin="0,12,0,-8">
+                                            <WrapPanel.Resources>
+                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                    <Setter Property="Appearance" Value="Secondary"/>
+                                                </Style>
+                                            </WrapPanel.Resources>
+                                            <ui:Button Margin="0,0,8,8" Appearance="Primary" IsEnabled="{Binding PoolAvailable}"
+                                                       Content="{Binding DataContext[PoolTitle], RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       ToolTip="{Binding DataContext[PoolHint], RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       ToolTipService.ShowOnDisabled="True"
+                                                       Command="{Binding DataContext.OpenPoolCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       CommandParameter="{Binding Identity}"/>
+                                            <ui:Button Margin="0,0,8,8" IsEnabled="{Binding ModelsAvailable}"
+                                                       Content="{Binding DataContext[Models], RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       ToolTip="{Binding DataContext[ModelsHint], RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       ToolTipService.ShowOnDisabled="True"
+                                                       Command="{Binding DataContext.OpenModelsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       CommandParameter="{Binding Identity}"/>
+                                            <ui:Button Margin="0,0,8,8" Content="{Binding DataContext[ProfileEdit], RelativeSource={RelativeSource AncestorType=Window}}" Command="{Binding DataContext.EditProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Identity}"/>
+                                            <ui:Button Margin="0,0,8,8" Content="{Binding ToggleText}" Command="{Binding DataContext.ToggleProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Identity}"/>
+                                            <ui:Button Margin="0,0,8,8" Content="{Binding DataContext[ProfileCopyUrl], RelativeSource={RelativeSource AncestorType=Window}}" Command="{Binding DataContext.CopyProfileUrlCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Url}"/>
+                                            <ui:Button Margin="0,0,8,8" Content="{Binding DataContext[ProfileCopyKey], RelativeSource={RelativeSource AncestorType=Window}}" Command="{Binding DataContext.CopyProfileKeyCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Identity}"/>
+                                            <ui:Button Margin="0,0,8,8" Content="{Binding DataContext[ProfileDelete], RelativeSource={RelativeSource AncestorType=Window}}" Command="{Binding DataContext.DeleteProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding Identity}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <local:HistoryView x:Name="HistoryPage" DataContext="{Binding History}" Visibility="Collapsed"/>
+                    <local:StatisticsView x:Name="StatisticsPage" DataContext="{Binding Statistics}" Visibility="Collapsed"/>
+                    <local:JournalView x:Name="ActivityPage" DataContext="{Binding Journal}" Visibility="Collapsed"/>
                     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
@@ -175,11 +254,14 @@
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
+                        <local:SharedOptionsView x:Name="OptionsPanel" DataContext="{Binding Options}" Margin="0,14,0,0"
+                                                 IsEnabled="{Binding DataContext.CanChangeLanguage,RelativeSource={RelativeSource AncestorType=Window}}"/>
                         <Border Style="{StaticResource Card}" Margin="0,14,0,0"><StackPanel>
                             <TextBlock Text="{Binding [Data]}" Style="{StaticResource Heading}"/>
                             <TextBlock Text="{Binding DirectoryPath}" TextWrapping="Wrap" Margin="0,8,0,20"/>
                             <TextBlock Text="{Binding [Version]}" Style="{StaticResource Heading}"/>
                             <TextBlock Text="{Binding Version}" Margin="0,8,0,0"/>
+                            <local:AboutView x:Name="AboutPanel" Margin="0,14,0,0"/>
                         </StackPanel></Border>
                     </StackPanel>
                 </Grid>

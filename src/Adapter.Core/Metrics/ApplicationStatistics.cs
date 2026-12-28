@@ -1,5 +1,11 @@
 ﻿namespace OpenCodeGoAdapter.Metrics;
 
+public readonly record struct ChartSample(double DurationSeconds, double? TTFTSeconds,
+    long? InputTokens, long? OutputTokens);
+
+public sealed record StatisticsFrame(ApplicationStatistics Totals, long Revision,
+    IReadOnlyList<ChartSample>? Samples);
+
 /// <summary>
 /// Represents an immutable snapshot of application-wide statistics.
 /// </summary>

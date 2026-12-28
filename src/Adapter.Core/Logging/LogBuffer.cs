@@ -14,7 +14,10 @@ public sealed class LogBuffer : IDisposable
     private readonly ConsoleSettingsService _settingsService;
 
     private int _capacity;
+    private long _revision;
     private AdapterLogEntry? _lastError;
+
+    public long Revision { get { lock (_syncRoot) return _revision; } }
 
     public AdapterLogEntry? LastError
     {
@@ -87,6 +90,7 @@ public sealed class LogBuffer : IDisposable
             }
 
             _entries.Enqueue(entry);
+            _revision++;
             if (entry.Level >= LogLevel.Error)
                 _lastError = entry;
         }
@@ -128,6 +132,7 @@ public sealed class LogBuffer : IDisposable
         {
             _entries.Clear();
             _lastError = null;
+            _revision++;
         }
     }
 
@@ -144,7 +149,9 @@ public sealed class LogBuffer : IDisposable
 
         lock (_syncRoot)
         {
+            if (_capacity == capacity) return;
             _capacity = capacity;
+            _revision++;
 
             while (_entries.Count > _capacity)
             {

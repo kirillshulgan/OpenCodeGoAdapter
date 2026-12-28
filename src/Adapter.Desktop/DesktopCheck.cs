@@ -14,7 +14,8 @@ internal static class DesktopCheck
         await BuildCheck.RunAsync();
         await using var server = new AdapterServer(() => throw new InvalidOperationException());
         using var model = new DesktopViewModel(server,
-            new DesktopPreferences(new ApplicationPaths(Path.GetTempPath())), Application.Current.Dispatcher);
+            new DesktopPreferences(new ApplicationPaths(Path.GetTempPath())),
+            new ApplicationPaths(Path.GetTempPath()), Application.Current.Dispatcher);
         model.HasRequests = true;
         ((ColumnSeries<double>)model.Series[0]).Values = [3, 5, 4, 8, 6, 12, 9, 7, 11, 5];
         var window = new MainWindow(model)

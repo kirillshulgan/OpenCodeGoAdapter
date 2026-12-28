@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Adapter.Desktop/Adapter.Desktop.csproj" />
+    <ProjectReference Include="../../src/Adapter.CLI/Adapter.CLI.csproj" />
   </ItemGroup>
 </Project>

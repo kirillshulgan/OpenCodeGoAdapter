@@ -8,7 +8,7 @@ namespace OpenCodeGoAdapter.Metrics;
 /// Collects bounded request history, conversation statistics
 /// and application-wide metrics.
 /// </summary>
-public sealed class MetricsCollector : IDisposable
+public sealed partial class MetricsCollector : IDisposable
 {
     private readonly object _sync = new();
 
@@ -20,7 +20,7 @@ public sealed class MetricsCollector : IDisposable
     private readonly DateTimeOffset _applicationStartedAt =
         DateTimeOffset.UtcNow;
 
-    private readonly Queue<RequestMetricsSnapshot> _history =
+    private readonly LinkedList<RequestMetricsSnapshot> _history =
         new();
 
     private readonly Dictionary<string, SessionAccumulator>
@@ -163,6 +163,7 @@ public sealed class MetricsCollector : IDisposable
             AddToHistory(snapshot);
 
             UpdateSession(snapshot);
+            _historyRevision++;
 
             return true;
         }
@@ -305,17 +306,41 @@ public sealed class MetricsCollector : IDisposable
             return Array.Empty<RequestMetricsSnapshot>();
         }
 
-        RequestMetricsSnapshot[] snapshot;
-
         lock (_sync)
         {
-            snapshot = _history.ToArray();
+            var result = new RequestMetricsSnapshot[Math.Min(count, _history.Count)];
+            var node = _history.Last;
+            for (var i = 0; i < result.Length; i++)
+            {
+                result[i] = node!.Value;
+                node = node.Previous;
+            }
+            return result;
         }
+    }
 
-        return snapshot
-            .Reverse()
-            .Take(count)
-            .ToArray();
+    /// <summary>
+    /// Captures totals and a matching tail in completion order. An unchanged revision
+    /// still refreshes active requests and uptime, but does not allocate new samples.
+    /// </summary>
+    public StatisticsFrame ReadStatistics(long knownRevision = -1)
+    {
+        lock (_sync)
+        {
+            ChartSample[]? samples = null;
+            if (knownRevision != _historyRevision)
+            {
+                samples = new ChartSample[Math.Min(20, _history.Count)];
+                var node = _history.Last;
+                for (var i = samples.Length - 1; i >= 0; i--)
+                {
+                    var r = node!.Value;
+                    samples[i] = new(r.DurationSeconds, r.TTFTSeconds, r.InputTokens, r.OutputTokens);
+                    node = node.Previous;
+                }
+            }
+            return new(GetStatistics(), _historyRevision, samples);
+        }
     }
 
     /// <summary>
@@ -416,6 +441,7 @@ public sealed class MetricsCollector : IDisposable
         lock (_sync)
         {
             _history.Clear();
+            _historyRevision++;
         }
     }
 
@@ -430,6 +456,7 @@ public sealed class MetricsCollector : IDisposable
             _sessions.Clear();
 
             _sessionOrder.Clear();
+            _historyRevision++;
         }
     }
 
@@ -442,6 +469,8 @@ public sealed class MetricsCollector : IDisposable
         lock (_sync)
         {
             _statistics = new StatisticsAccumulator();
+            _historyRevision++;
+            _resetNumber++;
 
             _statisticsStartedAt =
                 DateTimeOffset.UtcNow;
@@ -504,13 +533,14 @@ public sealed class MetricsCollector : IDisposable
             TrimRequestHistory();
 
             TrimSessions();
+            _historyRevision++;
         }
     }
 
     private void AddToHistory(
         RequestMetricsSnapshot snapshot)
     {
-        _history.Enqueue(snapshot);
+        _history.AddLast(snapshot);
 
         TrimRequestHistory();
     }
@@ -519,7 +549,7 @@ public sealed class MetricsCollector : IDisposable
     {
         while (_history.Count > _maxRequestHistory)
         {
-            _history.Dequeue();
+            _history.RemoveFirst();
         }
     }
 
@@ -603,6 +633,7 @@ public sealed class MetricsCollector : IDisposable
             LinkedListNode<string> orderNode)
         {
             SessionId = request.SessionId;
+            RecordId = request.RequestId;
             Profile = request.Profile;
 
             ResolutionMethod =
@@ -618,6 +649,8 @@ public sealed class MetricsCollector : IDisposable
         }
 
         public string SessionId { get; }
+        public Guid RecordId { get; }
+        public bool Matches(HistoryFilter filter) => filter.Matches(Profile, _lastModel, _lastOutcome);
         public string? Profile { get; }
 
         public SessionResolutionMethodEnum ResolutionMethod
@@ -667,6 +700,7 @@ public sealed class MetricsCollector : IDisposable
         {
             return new SessionStatistics
             {
+                RecordId = RecordId,
                 SessionId = SessionId,
                 Profile = Profile,
 

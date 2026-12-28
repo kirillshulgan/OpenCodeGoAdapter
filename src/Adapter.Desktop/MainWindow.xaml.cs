@@ -24,6 +24,13 @@ public partial class MainWindow : Window
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         UpdateSelections();
+        model.Confirm = text => System.Windows.MessageBox.Show(this, text, Title, System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Question, System.Windows.MessageBoxResult.No) ==
+            System.Windows.MessageBoxResult.Yes;
+        model.WriteClipboard = System.Windows.Clipboard.SetText;
+        model.ShowPool = pool => new PoolWindow(pool) { Owner = this }.ShowDialog();
+        model.ShowModels = models => new ModelsWindow(models) { Owner = this }.ShowDialog();
+        model.ShowEditor = (old, save) => new ProfileWindow(model.Language, old, save) { Owner = this }.ShowDialog() == true;
         SizeChanged += (_, _) =>
         {
             var compact = ActualWidth < 880;
@@ -44,9 +51,13 @@ public partial class MainWindow : Window
         }
         if (e.PropertyName == nameof(DesktopViewModel.Page))
         {
-            OverviewPage.Visibility = _model.Page == 0 ? Visibility.Visible : Visibility.Collapsed;
-            ActivityPage.Visibility = _model.Page == 1 ? Visibility.Visible : Visibility.Collapsed;
-            SettingsPage.Visibility = _model.Page == 2 ? Visibility.Visible : Visibility.Collapsed;
+            Visibility Shown(DesktopPage page) => _model.Page == (int)page ? Visibility.Visible : Visibility.Collapsed;
+            OverviewPage.Visibility = Shown(DesktopPage.Overview);
+            ProfilesPage.Visibility = Shown(DesktopPage.Profiles);
+            ActivityPage.Visibility = Shown(DesktopPage.Activity);
+            SettingsPage.Visibility = Shown(DesktopPage.Settings);
+            HistoryPage.Visibility = Shown(DesktopPage.History);
+            StatisticsPage.Visibility = Shown(DesktopPage.Statistics);
             Scroll.ScrollToTop();
         }
         if (e.PropertyName is nameof(DesktopViewModel.Dark) or nameof(DesktopViewModel.English)) UpdateSelections();
@@ -60,11 +71,11 @@ public partial class MainWindow : Window
         Light.Appearance = !_model.Dark ? ControlAppearance.Primary : ControlAppearance.Secondary;
     }
 
-    private void OpenActivity(object sender, RoutedEventArgs e) => _model.Page = 1;
+    private void OpenActivity(object sender, RoutedEventArgs e) => _model.Page = (int)DesktopPage.Activity;
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is >= Key.D1 and <= Key.D3)
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is >= Key.D1 and <= Key.D6)
         {
             _model.Page = e.Key - Key.D1;
             Navigation.Focus();

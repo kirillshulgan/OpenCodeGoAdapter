@@ -15,7 +15,7 @@ using OpenCodeGoAdapter.Credentials;
 using OpenCodeGoAdapter.Hosting;
 using OpenCodeGoAdapter.Proxy;
 
-internal sealed class Checks : App
+internal sealed partial class Checks : App
 {
     [STAThread]
     public static int Main(string[] args)
@@ -31,7 +31,7 @@ internal sealed class Checks : App
         try
         {
             ApplyPalette(false);
-            await ExerciseAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            await ExerciseAsync().WaitAsync(TimeSpan.FromSeconds(90));
             Shutdown(0);
         }
         catch (Exception ex)
@@ -59,7 +59,7 @@ internal sealed class Checks : App
     private static void Click(ButtonBase button) =>
         button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
-    private static void Capture(FrameworkElement element, string name, double scale = 1)
+    private static void Capture(FrameworkElement element, string name, double scale = 1, string folder = "stage6")
     {
         element.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)(scale * element.ActualWidth), (int)(scale * element.ActualHeight),
@@ -67,8 +67,8 @@ internal sealed class Checks : App
         bitmap.Render(element);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        Directory.CreateDirectory("artifacts/stage6");
-        using var output = File.Create($"artifacts/stage6/{name}.png");
+        Directory.CreateDirectory($"artifacts/{folder}");
+        using var output = File.Create($"artifacts/{folder}/{name}.png");
         encoder.Save(output);
     }
 
@@ -103,7 +103,7 @@ internal sealed class Checks : App
             services.AddHttpClient(OpenCodeProxyService.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => provider);
         }, presenter.ShowAsync, paths);
 
-        using var model = new DesktopViewModel(server, new DesktopPreferences(paths), Dispatcher);
+        using var model = new DesktopViewModel(server, new DesktopPreferences(paths), paths, Dispatcher);
         var window = new MainWindow(model)
         {
             ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
@@ -113,6 +113,8 @@ internal sealed class Checks : App
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         window.Closed += (_, _) => closed.TrySetResult();
         window.Show();
+        Check(!model.History.Available && !window.HistoryPage.Reset.IsEnabled &&
+            model.History.Placeholder == model.History["Unavailable"], "History before server initialization");
         var init = model.InitializeAsync();
         await WaitAsync(() => Windows.OfType<SetupWindow>().Any(w => w.IsVisible), "Missing wizard");
         var wizard = Windows.OfType<SetupWindow>().Single();
@@ -151,13 +153,14 @@ internal sealed class Checks : App
         await Task.Delay(250);
         Capture(window.Layout, "overview");
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri(url) };
-        client.DefaultRequestHeaders.Authorization = new("Bearer", saved.AdapterKey);
+        var localKey = saved.AdapterKey ?? throw new InvalidOperationException("Missing local key after setup");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", localKey);
         using var body = new StringContent("""{"model":"demo","messages":[{"role":"user","content":"private-message"}]}""",
             System.Text.Encoding.UTF8, "application/json");
         var response = client.PostAsync("/v1/chat/completions", body);
         await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await WaitAsync(() => model.Active == 1, "Live counter");
-        window.Navigation.SelectedIndex = 2;
+        window.Navigation.SelectedIndex = (int)DesktopPage.Settings;
         Check(window.SettingsPage.IsVisible && !response.IsCompleted, "Dispatcher blocked");
         var visual = File.ReadAllText(paths.SettingsPath);
         await model.LanguageCommand.ExecuteAsync("en");
@@ -200,19 +203,216 @@ internal sealed class Checks : App
         await start;
         await model.ControlCommand.ExecuteAsync("Restart");
         Check(model.Running && launches == 5 && model.Total == 1 && model.English, "Restart");
+        await ExerciseProfilesAsync(paths, server, model, window, client, url, localKey);
+        await ExercisePoolAsync(paths, server, model, window, client, provider);
+        await ExerciseModelsAsync(server, model, provider, url);
+        await ExerciseHistoryAsync(server, model, window);
+        await ExerciseStatisticsAsync(server, model, window);
+        await ExerciseJournalAsync(paths, server, model, window);
         window.Close();
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         busy.Start();
         busy.Stop();
-        Console.WriteLine("Wizard, DPAPI, save failure, live HTTP, Dispatcher, RU/EN, themes, scales, restart and close OK");
+        Console.WriteLine("Wizard, DPAPI, save failure, live HTTP, Dispatcher, RU/EN, themes, scales, restart, profiles, pool 429/200, Pinned, models, cancellation, history, filters, eviction, reset and close OK");
+    }
+
+    private async Task ExerciseProfilesAsync(ApplicationPaths paths, AdapterServer server, DesktopViewModel model,
+        MainWindow window, HttpClient client, string url, string localKey)
+    {
+        void Shot(FrameworkElement element, string name) => Capture(element, name, folder: "stage7");
+        async Task<ProfileWindow> OpenEditorAsync(string? identity)
+        {
+            // ShowDialog runs a nested message loop, so the command is queued instead of awaited.
+            _ = Dispatcher.InvokeAsync(() => model.EditProfileCommand.Execute(identity));
+            await WaitAsync(() => Windows.OfType<ProfileWindow>().Any(w => w.IsVisible), "Missing profile editor");
+            return Windows.OfType<ProfileWindow>().Single();
+        }
+
+        var language = server.Language;
+        var manifest = Path.Combine(paths.DirectoryPath, "profiles.json");
+        var asked = new List<string>();
+        var clipboard = new List<string>();
+        var answer = false;
+        model.Confirm = text =>
+        {
+            asked.Add(text);
+            return answer;
+        };
+        model.WriteClipboard = clipboard.Add;
+        window.Width = 1060;
+        window.Height = 750;
+        var sawLoading = false;
+        void ObserveLoad(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(model.ProfilesLoading) && model.ProfilesLoading)
+                sawLoading = !model.CanEditProfiles && !model.NoProfiles;
+        }
+        model.PropertyChanged += ObserveLoad;
+        window.Navigation.SelectedIndex = (int)DesktopPage.Profiles;
+        await WaitAsync(() => window.ProfilesPage.IsVisible && model.NoProfiles && model.CanImport, "Empty profiles");
+        model.PropertyChanged -= ObserveLoad;
+        Check(sawLoading, "Profile loading gate");
+        Check(model.PageTitle == "Profiles" && !model.RestartPending && window.ImportProfile.IsVisible, "Empty state");
+        Shot(window.Layout, "profiles-empty");
+
+        await model.ImportProfileCommand.ExecuteAsync(null);
+        Check(model.Profiles.Count == 1 && model.Profiles[0].Pending && !model.Profiles[0].PoolAvailable &&
+            model.RestartPending && !model.CanImport &&
+            model.ProfileNotice == language["Profiles.Restart"], model.ProfileError ?? "Import");
+        var first = model.Profiles[0];
+        Check(!File.ReadAllText(manifest).Contains(localKey) && !File.ReadAllText(manifest).Contains("test-provider"),
+            "Plaintext profile key");
+        await model.CopyProfileKeyCommand.ExecuteAsync(first.Identity);
+        Check(clipboard.Count == 0 && asked.Count == 1, "Key copied without approval");
+        answer = true;
+        await model.CopyProfileKeyCommand.ExecuteAsync(first.Identity);
+        Check(clipboard is [var copied] && copied == localKey && model.ProfileNotice == language["Connection.Copied"],
+            "Approved key copy");
+        model.CopyProfileUrlCommand.Execute(first.Url);
+        Check(clipboard[^1] == first.Url && model.ProfileNotice == language["Desktop.ProfileCopied"], "Address copy");
+        await Task.Delay(150);
+        Shot(window.Layout, "profiles-pending");
+
+        await model.ControlCommand.ExecuteAsync("Restart");
+        Check(model.Running && !model.RestartPending && !model.Profiles[0].Pending && model.ProfileNotice == null,
+            model.Error ?? "Profile start");
+        using (var body = new StringContent("""{"model":"demo","messages":[{"role":"user","content":"profile-message"}]}""",
+            System.Text.Encoding.UTF8, "application/json"))
+        using (var reply = await client.PostAsync(first.Url.TrimEnd('/') + "/chat/completions", body))
+            Check(reply.IsSuccessStatusCode, "Profile endpoint");
+
+        var editor = await OpenEditorAsync(null);
+        Check(model.Busy && !window.ProfilesPage.IsEnabled && editor.Secret.Password.Length == 0, "Editor gate");
+        Shot((FrameworkElement)editor.Content, "profile-editor");
+        editor.TimeoutBox.Text = "x";
+        Click(editor.Save);
+        Check(editor.Notice.Text == language["Desktop.ProfileInvalid"], "Number validation");
+        editor.TimeoutBox.Text = "30";
+        editor.NameBox.Text = "Second";
+        editor.UrlBox.Text = first.Url;
+        editor.UpstreamBox.Text = "https://second.invalid/v1/";
+        editor.Secret.Password = "second-provider";
+        Click(editor.Save);
+        await WaitAsync(() => editor.IsEnabled && editor.Notice.Text == language["Desktop.ProfileInvalid"], "Address conflict");
+        Check(editor.IsVisible && model.Profiles.Count == 1, "Editor closed after a conflict");
+        Shot((FrameworkElement)editor.Content, "profile-editor-error");
+        editor.UrlBox.Text = url + "/second/v1";
+        Click(editor.Save);
+        await WaitAsync(() => !model.Busy && model.Profiles.Count == 2, "Profile save");
+        var second = model.Profiles[1];
+        Check(second.Label == "Second" && second.Pending && !model.Profiles[0].Pending && model.RestartPending &&
+            model.ProfileNotice == language["Profiles.Restart"], "New profile");
+        Check(!File.ReadAllText(manifest).Contains("second-provider") &&
+            Directory.GetFiles(paths.DirectoryPath, "dpapi_*.bin").Length == 4, "Profile key storage");
+        await Task.Delay(150);
+        Shot(window.Layout, "profiles-list");
+
+        editor = await OpenEditorAsync(second.Identity);
+        Check(editor.NameBox.Text == "Second" && editor.UrlBox.Text == second.Url && editor.Secret.Password.Length == 0,
+            "Editor values");
+        var prompts = new List<string>();
+        editor.ConfirmPrompt = key =>
+        {
+            prompts.Add(key);
+            return false;
+        };
+        editor.UpstreamBox.Text = "https://third.invalid/v1/";
+        Click(editor.Save);
+        Check(prompts is ["Desktop.ProfileReplacePool"] && editor.IsVisible && editor.IsEnabled, "Pool replacement prompt");
+        editor.Close();
+        await WaitAsync(() => !model.Busy, "Editor cancel");
+        Check(model.ProfileNotice == null && model.Profiles[1].Upstream == "https://second.invalid/v1/", "Cancelled edit");
+
+        await model.ToggleProfileCommand.ExecuteAsync(second.Identity);
+        Check(!model.Profiles[1].Enabled && model.Profiles[1].ToggleText == "Enable" && model.ProfileError == null, "Disable");
+        await model.ToggleProfileCommand.ExecuteAsync(first.Identity);
+        Check(model.Profiles[0].Enabled && model.ProfileError == language["Desktop.ProfileFailed"] &&
+            model.ProfileNotice == null, "Last enabled profile");
+        await Task.Delay(150);
+        Shot(window.Layout, "profiles-error");
+
+        asked.Clear();
+        answer = false;
+        await model.DeleteProfileCommand.ExecuteAsync(second.Identity);
+        Check(model.Profiles.Count == 2 && asked is [var question] && question.Contains("Second"), "Delete without approval");
+        answer = true;
+        await model.DeleteProfileCommand.ExecuteAsync(second.Identity);
+        Check(model.Profiles.Count == 1 && !model.RestartPending && model.ProfileNotice == language["Configuration.Saved"] &&
+            Directory.GetFiles(paths.DirectoryPath, "dpapi_*.bin").Length == 2, "Delete");
+
+        var valid = File.ReadAllText(manifest);
+        File.WriteAllText(manifest, "{");
+        await model.LoadProfilesAsync();
+        Check(model.ProfilesUnreadable && model.Profiles.Count == 0 && !model.NoProfiles && !model.CanImport, "Damaged profiles");
+        await model.ToggleProfileCommand.ExecuteAsync(first.Identity);
+        Check(!window.NewProfile.IsEnabled && model.ProfileError == null && model.ProfileNotice == null &&
+            File.ReadAllText(manifest) == "{", "Damaged profiles were modified or conflicting notice shown");
+        await Task.Delay(150);
+        Shot(window.Layout, "profiles-unreadable");
+        File.WriteAllText(manifest, valid);
+        await model.LoadProfilesAsync();
+        Check(!model.ProfilesUnreadable && model.CanEditProfiles && model.Profiles.Count == 1 &&
+            model.ProfileError == null && model.ProfileNotice == null, "Profile recovery");
+
+        await model.ToggleProfileCommand.ExecuteAsync(first.Identity);
+        Check(model.ProfileError == language["Desktop.ProfileFailed"], "Last profile after recovery");
+        await model.LanguageCommand.ExecuteAsync("ru");
+        await model.ThemeCommand.ExecuteAsync("Light");
+        Check(model.PageTitle == "Профили" && model.Profiles[0].ToggleText == "Отключить" &&
+            model.ProfileError == null && model.ProfileNotice == null, "Russian profiles");
+        await Task.Delay(350);
+        Shot(window.Layout, "profiles-ru");
+        window.Width = 720;
+        window.Height = 460;
+        await Task.Delay(150);
+        Shot(window.Layout, "profiles-compact");
+        await model.ControlCommand.ExecuteAsync("Stop");
+        editor = await OpenEditorAsync(first.Identity);
+        editor.NameBox.Text = "Renamed";
+        Click(editor.Save);
+        await WaitAsync(() => !model.Busy, "Edit while stopped");
+        var stored = AdapterProfiles.Load(paths).Single();
+        Check(!model.RestartPending && model.ProfileNotice == language["Desktop.ProfileSaved"] &&
+            stored.Settings.Name == "Renamed" && stored.LocalKey == localKey, "Saved profile readback");
+        var manager = new ProfileManager(paths, new ProfileStore(paths), []);
+        var settings = stored.Settings;
+        Check(manager.Save(first.Identity, new ProfileEdit(first.Label, first.Url, first.Upstream,
+            settings.Compatibility, settings.Quota, settings.RequestTimeoutMinutes, settings.CooldownSeconds),
+            null).Succeeded, "Shared profile write");
+        await model.ControlCommand.ExecuteAsync("Start");
+        Check(model.Running && model.Profiles.Single().Label == first.Label && !model.RestartPending &&
+            model.ProfileNotice == null, "Shared profile readback after start");
+        Check(!model.Events.Any(e => e.Message.Contains("profile-message") || e.Message.Contains("second-provider") ||
+            e.Message.Contains(localKey)), "Profile log exposure");
     }
 
     private sealed class SlowHandler : HttpMessageHandler
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource PoolEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource PoolRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int PoolCalls;
+        internal bool ExercisePool;
+        internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Models;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (Models != null) return await Models(request, token);
+            if (ExercisePool)
+            {
+                var call = Interlocked.Increment(ref PoolCalls);
+                if (call == 1)
+                {
+                    PoolEntered.TrySetResult();
+                    await PoolRelease.Task.WaitAsync(token);
+                }
+                var response = new HttpResponseMessage(call == 2 ? HttpStatusCode.OK : HttpStatusCode.TooManyRequests)
+                    { Content = new StringContent("{}") };
+                response.Headers.RetryAfter = new(TimeSpan.FromMinutes(2));
+                response.Headers.Add("x-ratelimit-remaining-requests", call == 2 ? "18" : "0");
+                response.Headers.Add("x-ratelimit-limit-requests", "20");
+                return response;
+            }
             Entered.TrySetResult();
             await Release.Task.WaitAsync(token);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };

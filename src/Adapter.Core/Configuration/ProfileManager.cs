@@ -2,7 +2,7 @@ using OpenCodeGoAdapter.Credentials;
 
 namespace OpenCodeGoAdapter.Configuration;
 
-public enum PoolAction { Auto, Priority, Pin, Toggle, MoveFirst, Delete, Add, Replace }
+public enum PoolAction { Auto, Priority, Pin, Toggle, MoveFirst, Delete, Add, Replace, Rename }
 
 public sealed record ProfileEdit(string Name, string Url, string UpstreamBaseUrl,
     ClientMode Compatibility, QuotaSource Quota, int RequestTimeoutMinutes, int CooldownSeconds);
@@ -13,6 +13,21 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
     private readonly object _gate = new();
 
     public AdapterProfile[] Read() => AdapterProfiles.Load(paths);
+
+    /// <summary>Listener, routing and provider fields are read once per host start. Pool fields apply live.</summary>
+    public static bool RestartPending(ProfileSettings saved, IReadOnlyList<AdapterProfile> running)
+    {
+        var current = running.FirstOrDefault(p => p.Settings.Identity == saved.Identity)?.Settings;
+        return current == null || current.Url != saved.Url || current.UpstreamBaseUrl != saved.UpstreamBaseUrl ||
+            current.Name != saved.Name || current.Enabled != saved.Enabled ||
+            current.Compatibility != saved.Compatibility || current.Quota != saved.Quota ||
+            current.RequestTimeoutMinutes != saved.RequestTimeoutMinutes ||
+            current.CooldownSeconds != saved.CooldownSeconds || current.LocalKeyEnv != saved.LocalKeyEnv;
+    }
+
+    /// <summary>True when a restart would change the set of profiles or any field that is not applied live.</summary>
+    public static bool RestartPending(IReadOnlyList<ProfileSettings> saved, IReadOnlyList<AdapterProfile> running) =>
+        saved.Count != running.Count || saved.Any(s => RestartPending(s, running));
 
     private OperationResult ChangeProfiles(Action<List<ProfileSettings>, Dictionary<string, string>> change)
     {
@@ -96,8 +111,19 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
                 var pending = new Dictionary<string, string>();
                 var aliases = new Dictionary<string, string>(draft.Aliases);
                 var disabled = draft.DisabledKeys.ToHashSet();
+                if (action is PoolAction.Add or PoolAction.Replace or PoolAction.Rename)
+                {
+                    alias = alias?.Trim();
+                    // Aliases are stored in plaintext and shown by both clients.
+                    if (string.IsNullOrEmpty(alias) || alias == secret ||
+                        live.Any(p => p.LocalKey == alias || p.Keys.Any(k => k.Secret == alias)))
+                        throw new InvalidDataException();
+                }
                 switch (action)
                 {
+                    case PoolAction.Rename:
+                        aliases[keyId] = alias!;
+                        break;
                     case PoolAction.Auto:
                         draft = draft with { Selection = KeyMode.Auto, SelectedKey = null };
                         break;
@@ -131,7 +157,7 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
                             refs[slot] = next;
                         }
                         else refs.Add(next);
-                        aliases[next] = alias ?? "";
+                        aliases[next] = alias!;
                         break;
                     default: throw new InvalidDataException();
                 }

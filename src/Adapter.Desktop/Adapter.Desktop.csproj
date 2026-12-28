@@ -17,8 +17,11 @@
     <InternalsVisibleTo Include="DesktopChecks" />
     <ProjectReference Include="../Adapter.Core/Adapter.Core.csproj" />
     <ProjectReference Include="../Adapter.Server/Adapter.Server.csproj" />
-    <PackageReference Include="WPF-UI" Version="4.3.0" />
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="LiveChartsCore.SkiaSharpView.WPF" Version="2.2.0" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" DesktopLibrary="true" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" DesktopLibrary="true" />
+    <PackageReference Include="LiveChartsCore.SkiaSharpView.WPF" Version="2.2.0" DesktopLibrary="true" />
+    <AssemblyMetadata Include="DesktopLibraries" Value="@(PackageReference->WithMetadataValue('DesktopLibrary', 'true')->'%(Identity) %(Version)', ' · ')" />
+    <EmbeddedResource Include="../../LICENSE.md" LogicalName="AdapterLicense" />
+    <EmbeddedResource Include="NOTICES.md" LogicalName="DesktopNotices" />
   </ItemGroup>
 </Project>

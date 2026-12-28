@@ -30,15 +30,22 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         Fill = new SolidColorPaint(new SKColor(0, 130, 120))
     };
     private int _historyCount = -1;
-    private AdapterLogEntry? _lastEvent;
+    private long _logRevision = -1;
+    private ConsoleSettings? _lastSettings;
     private ServerSnapshot? _snapshot;
     private string? _language;
     private Task? _pending;
     private bool _closed;
 
-    public DesktopViewModel(AdapterServer server, DesktopPreferences preferences, Dispatcher dispatcher)
+    public DesktopViewModel(AdapterServer server, DesktopPreferences preferences, ApplicationPaths paths,
+        Dispatcher dispatcher)
     {
         _server = server;
+        History = new HistoryViewModel(server);
+        Statistics = new StatisticsViewModel(server);
+        Journal = new JournalViewModel(server);
+        Options = new SharedOptionsViewModel(server.Language);
+        _profiles = new ProfileManager(paths, new ProfileStore(paths), []);
         _preferences = preferences;
         _formatter = new RequestLogFormatter(server.Language);
         Series = [_bars];
@@ -58,7 +65,15 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     public bool CanChangeTheme => !_preferences.Invalid && !Busy;
     public bool CanChangeLanguage => !Busy && _server.Settings != null &&
         _server.Snapshot.ErrorKey != "Server.SettingsFailed";
-    public string PageTitle => this[Page switch { 1 => "Activity", 2 => "Settings", _ => "Overview" }];
+    public HistoryViewModel History { get; }
+    public StatisticsViewModel Statistics { get; }
+    public JournalViewModel Journal { get; }
+    public SharedOptionsViewModel Options { get; }
+    public string PageTitle => this[((DesktopPage)Page) switch
+    {
+        DesktopPage.Profiles => "Profiles", DesktopPage.Activity => "Activity", DesktopPage.Settings => "Settings",
+        DesktopPage.History => "HistoryTitle", DesktopPage.Statistics => "Statistics", _ => "Overview"
+    }];
     public ISeries[] Series { get; }
     public Axis[] XAxes { get; } = [new Axis { IsVisible = false }];
     public Axis[] YAxes { get; } = [new Axis
@@ -73,7 +88,8 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     public bool NoQuota => Limits.Count == 0;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PageTitle))] private int page;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanChangeTheme)), NotifyPropertyChangedFor(nameof(CanChangeLanguage))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanChangeTheme)), NotifyPropertyChangedFor(nameof(CanChangeLanguage)),
+        NotifyPropertyChangedFor(nameof(CanEditProfiles))]
     private bool busy;
     [ObservableProperty] private string? error;
     [ObservableProperty] private string? preferenceError;
@@ -100,6 +116,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     private void ApplyTheme()
     {
         App.ApplyPalette(Dark);
+        Statistics.ApplyTheme(Dark);
         YAxes[0].LabelsPaint = new SolidColorPaint(Dark ? new SKColor(182, 199, 214) : new SKColor(80, 102, 120));
         OnPropertyChanged(nameof(Dark));
         OnPropertyChanged(nameof(CanChangeTheme));
@@ -114,6 +131,11 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         if (translated)
         {
             _language = _server.Language.CurrentLanguage;
+            History.Translate();
+            Statistics.Translate();
+            Journal.Translate();
+            Options.Translate();
+            ProfileNotice = ProfileError = null;
             OnPropertyChanged("Item[]");
             OnPropertyChanged(nameof(English));
             OnPropertyChanged(nameof(PageTitle));
@@ -132,6 +154,8 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
 
         if (_server.Metrics is { } metrics)
         {
+            if (Page == (int)DesktopPage.History) _ = History.RefreshAsync();
+            if (Page == (int)DesktopPage.Statistics) _ = Statistics.RefreshAsync();
             var stats = metrics.GetStatistics();
             Active = stats.ActiveRequests;
             Failures = stats.FailedRequests;
@@ -154,14 +178,20 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
 
         if (_server.History is { } history && _server.Settings is { } settings)
         {
-            var last = history.GetLast(1).LastOrDefault();
-            if (translated || !ReferenceEquals(last, _lastEvent))
+            var current = settings.Current;
+            var revision = history.Revision;
+            if (translated || _logRevision != revision || !ReferenceEquals(current, _lastSettings))
             {
-                _lastEvent = last;
-                Events = history.GetLast(100).Reverse().Select(e =>
-                    new ActivityItem(e.Timestamp.ToLocalTime().ToString("HH:mm:ss"),
-                        _formatter.FormatMessage(e, settings.Current))).ToArray();
+                _logRevision = revision;
+                if (!ReferenceEquals(current, _lastSettings))
+                {
+                    _lastSettings = current;
+                    Options.Sync(current.SharedCopy());
+                }
+                Events = history.GetLast(4).Reverse().Select(e => new ActivityItem(
+                    e.Timestamp.ToLocalTime().ToString("HH:mm:ss"), _formatter.FormatMessage(e, current))).ToArray();
             }
+            if (Page == (int)DesktopPage.Activity) _ = Journal.RefreshAsync();
         }
 
         if (!Busy)
@@ -203,15 +233,46 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
             _ => _server.StartAsync(_closing.Token)
         });
         SetupCancelled = result.State == ServerState.SetupRequired;
+        await LoadProfilesAsync();
     });
 
     public bool SetupCancelled { get; private set; }
+
+    [RelayCommand]
+    private Task ClearJournalAsync() => ExecuteAsync(async () =>
+    {
+        if (_server.History is not { Count: > 0 } history || !Confirm(this["LogConfirm"])) return;
+        await Task.Run(history.Clear, _closing.Token);
+        Journal.Invalidate();
+        await Journal.RefreshAsync();
+    });
+
+    [RelayCommand]
+    private Task SaveOptionsAsync() => ExecuteAsync(async () =>
+    {
+        if (_server.Settings is not { } settings || _server.Snapshot.ErrorKey == "Server.SettingsFailed" ||
+            !Options.TryBuild(settings.Shared, out var next)) return;
+        if ((next.MaxLogEntries < _server.History?.Count || next.MaxRequestHistory < _server.Metrics?.HistoryCount ||
+             next.MaxSessionHistory < _server.Metrics?.SessionCount) && !Confirm(this["TrimConfirm"])) return;
+        await Task.Run(() => settings.SaveSharedAsync(next, _closing.Token), _closing.Token);
+        Options.Accept(next);
+    });
+
+    [RelayCommand]
+    private Task ResetHistoryAsync() => ExecuteAsync(async () =>
+    {
+        if (_server.Metrics is not { } metrics || !Confirm(this["HistoryConfirm"])) return;
+        await Task.Run(metrics.ResetStatistics);
+        _historyCount = -1;
+        await History.RefreshAsync();
+    });
 
     [RelayCommand]
     private Task LanguageAsync(string value) => ExecuteAsync(async () =>
     {
         if (_server.Settings is not { } settings || settings.Shared.Language == value) return;
         await settings.SaveSharedAsync(settings.Shared with { Language = value });
+        BuildProfiles();
     });
 
     [RelayCommand]
@@ -251,6 +312,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
             try { await _pending; }
             catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or InvalidOperationException) { }
         }
+        if (_loading != null) await _loading;
         await Task.Run(() => _server.DisposeAsync().AsTask());
     }
 

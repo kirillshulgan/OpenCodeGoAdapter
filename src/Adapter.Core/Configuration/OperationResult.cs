@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace OpenCodeGoAdapter.Configuration;
 
-public enum OperationStatus { Failed, Saved, RestartRequired, InvalidProfile, InvalidCredentials, Http, Timeout }
+public enum OperationStatus { Failed, Saved, RestartRequired, InvalidProfile, InvalidCredentials, Http, Timeout, InvalidResponse }
 
 /// <summary>Safe to display and log. Never carries credentials, response bodies or exception messages.</summary>
 public readonly record struct OperationResult(OperationStatus Status, int? HttpStatus = null)
@@ -23,6 +23,7 @@ public readonly record struct OperationResult(OperationStatus Status, int? HttpS
         OperationStatus.InvalidProfile => "Profiles.Invalid",
         OperationStatus.Http => "Connection.HttpStatus",
         OperationStatus.Timeout => "Connection.Timeout",
+        OperationStatus.InvalidResponse => "Connection.InvalidModels",
         _ => "Connection.Failed"
     };
 
