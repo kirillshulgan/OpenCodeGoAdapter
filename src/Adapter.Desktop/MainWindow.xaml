@@ -1,0 +1,189 @@
+<Window x:Class="Adapter.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:charts="clr-namespace:LiveChartsCore.SkiaSharpView.WPF;assembly=LiveChartsCore.SkiaSharpView.WPF"
+        Title="{Binding Title}" Width="1060" Height="750" MinWidth="720" MinHeight="460"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource SurfaceBrush}"
+        Foreground="{DynamicResource InkBrush}" UseLayoutRounding="True" FontFamily="Segoe UI" FontSize="14">
+    <Window.Resources>
+        <DataTemplate x:Key="Event">
+            <Grid Margin="0,6">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Time}" FontFamily="Consolas" Style="{StaticResource Muted}"/>
+                <TextBlock Grid.Column="1" Text="{Binding Message}" TextWrapping="Wrap" Foreground="{DynamicResource InkBrush}"/>
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="NavItem" TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="#CEDCE4"/>
+            <Setter Property="Margin" Value="0,3"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Tile" CornerRadius="8" Padding="12,11" Background="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="#263E52"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Tile" Property="Background" Value="#244E52"/>
+                                <Setter Property="Foreground" Value="#89F1D1"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Tile" Property="BorderBrush" Value="#89F1D1"/>
+                                <Setter TargetName="Tile" Property="BorderThickness" Value="1"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid x:Name="Layout" Background="{DynamicResource SurfaceBrush}">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="188"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Border Background="#142839" Padding="14,24,14,18">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,30">
+                    <Border Background="#6FE4BF" Width="36" Height="36" CornerRadius="10">
+                        <Path Stroke="#102E39" StrokeThickness="2.5" StrokeLineJoin="Round" StrokeEndLineCap="Round"
+                              StrokeStartLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Data="M 0 6 L 15 6 L 10 1 M 15 13 L 0 13 L 5 18"/>
+                    </Border>
+                    <StackPanel Margin="10,0,0,0">
+                        <TextBlock Foreground="White" Text="OpenCode Go" FontWeight="SemiBold" FontSize="15"/>
+                        <TextBlock Foreground="#A5BDCA" Text="Adapter" FontSize="13"/>
+                    </StackPanel>
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" Margin="12,0" Text="{Binding Version, StringFormat=v{0}}" Foreground="#A5BDCA"/>
+                <ListBox x:Name="Navigation" SelectedIndex="{Binding Page, Mode=TwoWay}" ItemContainerStyle="{StaticResource NavItem}"
+                         Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBoxItem AutomationProperties.AutomationId="Overview" AutomationProperties.Name="{Binding [Overview]}">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE80F;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Overview]}"/></StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem AutomationProperties.AutomationId="Activity" AutomationProperties.Name="{Binding [Activity]}">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9D9;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Activity]}"/></StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem AutomationProperties.AutomationId="Settings" AutomationProperties.Name="{Binding [Settings]}">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" Margin="0,3,12,0"/><TextBlock Text="{Binding [Settings]}"/></StackPanel>
+                    </ListBoxItem>
+                </ListBox>
+            </DockPanel>
+        </Border>
+        <Grid Grid.Column="1" Margin="24,22,18,16">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+            <DockPanel Margin="0,0,6,18" x:Name="Header">
+                <StackPanel x:Name="Controls" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="StatusBadge" Background="{DynamicResource StatusBrush}" CornerRadius="16" Padding="12,6" Margin="0,0,8,0">
+                        <TextBlock x:Name="StateLabel" Text="{Binding Status}" AutomationProperties.AutomationId="Status" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource AccentInk}"/>
+                    </Border>
+                    <ui:Button x:Name="StartButton" Content="{Binding [Start]}" Appearance="Primary" Command="{Binding ControlCommand}" CommandParameter="Start">
+                        <ui:Button.Style><Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                            <Style.Triggers><DataTrigger Binding="{Binding Running}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                        </Style></ui:Button.Style>
+                    </ui:Button>
+                    <ui:Button x:Name="RestartButton" Appearance="Secondary" Content="{Binding [Restart]}" Command="{Binding ControlCommand}" CommandParameter="Restart" Visibility="{Binding Running,Converter={StaticResource Visible}}"/>
+                    <ui:Button x:Name="StopButton" Appearance="Secondary" Margin="8,0,0,0" Content="{Binding [Stop]}" Command="{Binding ControlCommand}" CommandParameter="Stop" Visibility="{Binding Running,Converter={StaticResource Visible}}"/>
+                </StackPanel>
+                <TextBlock x:Name="PageHeading" Text="{Binding PageTitle}" FontSize="25" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            </DockPanel>
+            <StackPanel Grid.Row="1">
+                <TextBlock Text="{Binding Error}" Style="{StaticResource ErrorText}" AutomationProperties.AutomationId="ServerError"/>
+                <TextBlock Text="{Binding PreferenceError}" Style="{StaticResource ErrorText}"/>
+            </StackPanel>
+            <ScrollViewer Grid.Row="2" x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid Margin="0,0,6,8">
+                    <StackPanel x:Name="OverviewPage">
+                        <UniformGrid Columns="3" Margin="0,0,0,14">
+                            <Border Style="{StaticResource Card}" Margin="0,0,9,0"><StackPanel>
+                                <TextBlock Style="{StaticResource Muted}" Text="{Binding [Total]}"/>
+                                <TextBlock Style="{StaticResource Number}" Text="{Binding Total, StringFormat=N0}"/>
+                            </StackPanel></Border>
+                            <Border Style="{StaticResource Card}" Margin="5,0"><StackPanel>
+                                <TextBlock Style="{StaticResource Muted}" Text="{Binding [Active]}"/>
+                                <TextBlock Style="{StaticResource Number}" Foreground="{DynamicResource AccentInk}" Text="{Binding Active}"/>
+                            </StackPanel></Border>
+                            <Border Style="{StaticResource Card}" Margin="9,0,0,0"><StackPanel>
+                                <TextBlock Style="{StaticResource Muted}" Text="{Binding [Errors]}"/>
+                                <TextBlock Style="{StaticResource Number}" Text="{Binding Failures, StringFormat=N0}"/>
+                            </StackPanel></Border>
+                        </UniformGrid>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="{Binding [Endpoints]}" Style="{StaticResource Heading}" Margin="0,0,0,6"/>
+                                <TextBlock Text="{Binding [NoAddress]}" Style="{StaticResource Muted}" Visibility="{Binding NoAddresses,Converter={StaticResource Visible}}"/>
+                                <ItemsControl ItemsSource="{Binding Addresses}" MaxHeight="128">
+                                    <ItemsControl.Template><ControlTemplate TargetType="ItemsControl"><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer></ControlTemplate></ItemsControl.Template>
+                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                        <TextBox Text="{Binding Mode=OneWay}" FontFamily="Consolas" IsReadOnly="True" TextWrapping="Wrap" Padding="0,4" Background="Transparent" BorderThickness="0"/>
+                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="{Binding [Chart]}" Style="{StaticResource Heading}"/>
+                                <TextBlock Text="{Binding [ChartHint]}" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                <Grid Height="134">
+                                    <charts:CartesianChart x:Name="Chart" Background="{DynamicResource CardBrush}" Series="{Binding Series}" XAxes="{Binding XAxes}" YAxes="{Binding YAxes}" AnimationsSpeed="0:0:0"
+                                        Visibility="{Binding HasRequests,Converter={StaticResource Visible}}"/>
+                                    <TextBlock Text="{Binding [Empty]}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                            <Style.Triggers><DataTrigger Binding="{Binding HasRequests}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                        </Style></TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                                <Border BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding [Quota]}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding [NoQuota]}" Style="{StaticResource Muted}" Visibility="{Binding NoQuota,Converter={StaticResource Visible}}"/>
+                                        <ItemsControl ItemsSource="{Binding Limits}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Style="{StaticResource Muted}" Margin="0,4,0,0"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <ui:Button Appearance="Secondary" DockPanel.Dock="Right" Content="{Binding [All]}" Click="OpenActivity"/>
+                                    <TextBlock Text="{Binding [Events]}" VerticalAlignment="Center" Style="{StaticResource Heading}"/>
+                                </DockPanel>
+                                <ItemsControl ItemsSource="{Binding Recent}" ItemTemplate="{StaticResource Event}"/>
+                                <TextBlock Text="{Binding [EmptyEvents]}" Style="{StaticResource Muted}" Visibility="{Binding NoEvents,Converter={StaticResource Visible}}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <Border x:Name="ActivityPage" Style="{StaticResource Card}" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="{Binding [NoEventsHint]}" Margin="0,0,0,14" Style="{StaticResource Muted}"/>
+                            <ItemsControl ItemsSource="{Binding Events}" ItemTemplate="{StaticResource Event}"/>
+                            <TextBlock Text="{Binding [EmptyEvents]}" Visibility="{Binding NoEvents,Converter={StaticResource Visible}}"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding [Language]}" Style="{StaticResource Heading}"/>
+                                <WrapPanel Margin="0,12,0,20" IsEnabled="{Binding CanChangeLanguage}">
+                                    <ui:Button x:Name="Russian" Content="Русский" Command="{Binding LanguageCommand}" CommandParameter="ru"/>
+                                    <ui:Button x:Name="English" Content="English" Margin="8,0" Command="{Binding LanguageCommand}" CommandParameter="en"/>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding [Theme]}" Style="{StaticResource Heading}"/>
+                                <WrapPanel Margin="0,12,0,0" IsEnabled="{Binding CanChangeTheme}">
+                                    <ui:Button x:Name="Light" Content="{Binding [Light]}" Command="{Binding ThemeCommand}" CommandParameter="Light"/>
+                                    <ui:Button x:Name="Dark" Content="{Binding [Dark]}" Margin="8,0" Command="{Binding ThemeCommand}" CommandParameter="Dark"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,14,0,0"><StackPanel>
+                            <TextBlock Text="{Binding [Data]}" Style="{StaticResource Heading}"/>
+                            <TextBlock Text="{Binding DirectoryPath}" TextWrapping="Wrap" Margin="0,8,0,20"/>
+                            <TextBlock Text="{Binding [Version]}" Style="{StaticResource Heading}"/>
+                            <TextBlock Text="{Binding Version}" Margin="0,8,0,0"/>
+                        </StackPanel></Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

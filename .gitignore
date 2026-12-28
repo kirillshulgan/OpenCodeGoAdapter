@@ -385,3 +385,16 @@ credentials.*.json
 
 # Release notes are documentation, not build output
 !/docs/Releases/
+profiles.json
+profiles.json.*.tmp
+dpapi_*.bin
+/OpenCodeGoAdapter/consolesettings.json
+/OpenCodeGoAdapter/settings.json
+settings.json.rollback
+consolesettings.json.0.0.2.bak
+/src/Adapter.CLI/appsettings.Development.json
+/src/Adapter.CLI/consolesettings.Development.json
+/src/Adapter.CLI/consolesettings.json
+/src/Adapter.CLI/settings.json
+desktopsettings.json
+desktopsettings.json.*.tmp

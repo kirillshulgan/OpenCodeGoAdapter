@@ -1,0 +1,40 @@
+<Window x:Class="Adapter.Desktop.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="{Binding [Connection.First]}" Width="540" SizeToContent="Height" MinWidth="420"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource InkBrush}"
+        ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="14">
+    <Border Background="{DynamicResource SurfaceBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24">
+            <DockPanel>
+                <ui:Button DockPanel.Dock="Right" x:Name="SwitchLanguage" Click="ChangeLanguage" Appearance="Secondary"/>
+                <TextBlock Text="{Binding [Desktop.Setup]}" Style="{StaticResource Heading}" FontSize="22" TextWrapping="Wrap"/>
+            </DockPanel>
+            <TextBox x:Name="Endpoint" IsReadOnly="True" Margin="0,10,0,0" FontFamily="Consolas"/>
+            <TextBlock Text="{Binding [Desktop.SetupHint]}" Style="{StaticResource Muted}" Margin="0,6,0,18"/>
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock x:Name="LocalTitle" Text="{Binding [Desktop.Local]}" FontWeight="SemiBold"/>
+                    <PasswordBox x:Name="Local" AutomationProperties.LabeledBy="{Binding ElementName=LocalTitle}" MaxLength="4096" Margin="0,8,0,0"/>
+                    <TextBlock x:Name="LocalEnvironment" Text="{Binding [Connection.Environment]}" Style="{StaticResource Muted}"/>
+                    <WrapPanel Margin="0,8,0,16">
+                        <ui:Button x:Name="Generate" Content="{Binding [Desktop.Generate]}" Click="GenerateKey"/>
+                        <ui:Button x:Name="Copy" Margin="8,0,0,0" Appearance="Secondary" Content="{Binding [Desktop.Copy]}" Click="CopyKey"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="ProviderTitle" Text="{Binding [Desktop.Provider]}" FontWeight="SemiBold"/>
+                    <PasswordBox x:Name="Provider" AutomationProperties.LabeledBy="{Binding ElementName=ProviderTitle}" MaxLength="4096" Margin="0,8,0,0"/>
+                    <TextBlock x:Name="ProviderEnvironment" Text="{Binding [Connection.Environment]}" Style="{StaticResource Muted}"/>
+                    <TextBlock Text="{Binding [Connection.WindowsDpapi]}" Style="{StaticResource Muted}" Margin="0,14,0,0"/>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" Margin="0,12,0,0"/>
+            <WrapPanel HorizontalAlignment="Right" Margin="0,16,0,0">
+                <ui:Button x:Name="Cancel" Appearance="Secondary" Content="{Binding [Common.Cancel]}" IsCancel="True"/>
+                <ui:Button x:Name="Save" Content="{Binding [Desktop.Save]}" Margin="10,0,0,0" Appearance="Primary" Click="SaveKeys" IsDefault="True"/>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+    </Border>
+</Window>

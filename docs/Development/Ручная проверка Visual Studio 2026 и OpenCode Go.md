@@ -20,13 +20,13 @@
 
 ```powershell
 Set-Location 'D:\Projects\OpenCodeGoAdapter'
-dotnet build .\OpenCodeGoAdapter\OpenCodeGoAdapter.csproj -c Debug
+dotnet build .\src\Adapter.CLI\Adapter.CLI.csproj -c Debug
 if ($LASTEXITCODE -ne 0) { throw 'Сборка не прошла' }
-$dll = (Resolve-Path '.\OpenCodeGoAdapter\bin\Debug\net10.0\OpenCodeGoAdapter.dll').Path
+$dll = (Resolve-Path '.\src\Adapter.CLI\bin\Debug\net10.0\win-x64\AdapterCLI.dll').Path
 $work = Join-Path $env:TEMP ("AdapterSmoke-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $cfg = Join-Path $work 'consolesettings.json'
-$ui = Get-Content '.\OpenCodeGoAdapter\consolesettings.json' -Raw | ConvertFrom-Json
+$ui = Get-Content '.\src\Adapter.Core\consolesettings.json' -Raw | ConvertFrom-Json
 $ui.DisplayMode = 'Console'
 $ui.Language = 'ru'
 $ui.LogMode = 'Normal'
@@ -50,7 +50,7 @@ $env:OpenCodeAdapter__UpstreamApiKey = Read-Host 'Ключ OpenCode Go' -MaskInp
 dotnet $dll --contentRoot $work --data-directory $work
 ```
 
-Ожидай сообщения о запуске версии 0.0.1. Оставь окно открытым. Режим Console показывает журнал. F1–F10 начинают действовать только в Dashboard. Для F12 см. [Ключи и подключение](../UserGuide/Ключи%20и%20подключение.md). Не запускай Visual Studio из окна с переменными ключей.
+Ожидай сообщения о запуске версии из Directory.Build.props. Оставь окно открытым. Режим Console показывает журнал. F1–F10 начинают действовать только в Dashboard. Для F12 см. [Ключи и подключение](../UserGuide/Ключи%20и%20подключение.md). Не запускай Visual Studio из окна с переменными ключей.
 
 ## 3. Второе окно — проверка трёх маршрутов
 
@@ -62,7 +62,7 @@ Invoke-RestMethod "$base/health" -NoProxy
 (Invoke-WebRequest "$base/v1/models" -NoProxy -SkipHttpErrorCheck).StatusCode
 ```
 
-Ожидаются `status = ok`, `version = 0.0.1`, затем HTTP 401. Это намеренный запрос без авторизации. В первом окне должны появиться проверка состояния и предупреждение. При недоступном порте или другой версии остановись и проверь процесс.
+Ожидаются `status = ok`, номер сборки в `version`, затем HTTP 401. Это намеренный запрос без авторизации. В первом окне должны появиться проверка состояния и предупреждение. При недоступном порте или другой версии остановись и проверь процесс.
 
 ### 3.2. С локальным ключом
 

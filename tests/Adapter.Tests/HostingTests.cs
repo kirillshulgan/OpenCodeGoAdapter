@@ -7,6 +7,51 @@ namespace Adapter.Tests;
 
 public sealed class HostingTests
 {
+    [Fact]
+    public void TerminalServicesBelongToStandaloneCli()
+    {
+        var cli = typeof(ConsoleHostedService).Assembly;
+        Assert.Equal("AdapterCLI", cli.GetName().Name);
+        Assert.Same(cli, typeof(ConsoleLogWriter).Assembly);
+        Assert.Same(cli, typeof(KeyboardHandler).Assembly);
+        Assert.Same(cli, typeof(ConsoleStartup).Assembly);
+        Assert.NotNull(cli.EntryPoint);
+        Assert.DoesNotContain(cli.GetReferencedAssemblies(), reference =>
+            reference.Name is "AdapterDesktop" or "PresentationFramework" or "OpenCodeGoAdapter");
+    }
+
+    private static void Register(WebApplicationBuilder builder)
+    {
+        var paths = builder.GetDataPaths();
+        builder.Services.AddAdapterCore(paths);
+        builder.AddAdapterServer(AdapterProfiles.Load(paths));
+        builder.Services.AddAdapterConsole();
+    }
+
+    [Fact]
+    public async Task ProviderClientUsesApplicationVersion()
+    {
+        var root = Directory.CreateTempSubdirectory("AdapterVersion-");
+        try
+        {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                ContentRootPath = root.FullName,
+                Args = ["--data-directory", root.FullName]
+            });
+            Register(builder);
+            builder.Services.PostConfigure<OpenCodeAdapterOptions>(options =>
+                options.UseCredentials(new CredentialService(new CredentialStore(new ApplicationPaths(root.FullName)),
+                    "test-local", "test-upstream")));
+            await using var app = builder.Build();
+            using var client = app.Services.GetRequiredService<IHttpClientFactory>()
+                .CreateClient(OpenCodeProxyService.HttpClientName);
+            Assert.Equal($"OpenCodeGoAdapter/{OpenCodeGoAdapter.AdapterVersion.Value}",
+                client.DefaultRequestHeaders.UserAgent.ToString());
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData(false, "ru")]
     [InlineData(true, "en")]
@@ -21,7 +66,7 @@ public sealed class HostingTests
             if (legacy)
                 await File.WriteAllTextAsync(oldFile, """{"Language":"en"}""");
 
-            builder.AddAdapter();
+            Register(builder);
             builder.Services.AddSingleton(paths);
             await using var app = builder.Build();
             var localization = app.Services.GetRequiredService<LocalizationService>();
@@ -53,7 +98,7 @@ public sealed class HostingTests
             options.ValidateScopes = true;
             options.ValidateOnBuild = true;
         });
-        builder.AddAdapter();
+        Register(builder);
 
         var hosted = builder.Services
             .Where(s => s.ServiceType == typeof(IHostedService))

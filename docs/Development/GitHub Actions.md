@@ -2,7 +2,7 @@
 
 [Старт](../00%20Старт.md) · [Локальные проверки](Проверки.md) · [Запуски на GitHub](https://github.com/kirillshulgan/OpenCodeGoAdapter/actions)
 
-Workflow `.github/workflows/build.yml` работает на Windows x64. Версия читается из `OpenCodeGoAdapter/OpenCodeGoAdapter.csproj`. Для проверки не нужны ключи OpenCode Go или доступ к Visual Studio.
+Workflow `.github/workflows/build.yml` работает на Windows x64. Версия читается из `Directory.Build.props`. Для проверки не нужны ключи OpenCode Go или доступ к Visual Studio.
 
 | Событие | Сборка, тесты и ZIP | Черновик релиза |
 | --- | --- | --- |
@@ -16,9 +16,10 @@ Workflow `.github/workflows/build.yml` работает на Windows x64. Вер
 
 1. Сверяет формат версии и точное совпадение номера с тегом, если запуск идёт для тега.
 2. Устанавливает SDK .NET 10. Если global.json отсутствует, временный файл создаётся только на сервере сборки.
-3. Собирает Release, выполняет xUnit, LoggingChecks и ScreenChecks.
+3. Собирает Release, выполняет xUnit, LoggingChecks, ScreenChecks и DesktopChecks.
 4. Запускает `Publish-Release.ps1` для Windows x64. Скрипт проверяет версию EXE, состав пакета и хеши после распаковки.
 5. Скрипт `.github/scripts/Test-Package.ps1` проверяет SHA-256 и запускает приложение из ZIP в отдельном профиле с временными тестовыми ключами. Ожидаются версия приложения на `/health` и HTTP 401 без ключа на обоих маршрутах `/v1`.
+6. `tests/Test-Stage4.ps1` проверяет владение каталогом на опубликованном CLI, включая конкурентный старт, отказ в доступе и восстановление после аварии. Вариант с окнами Desktop запускается отдельно.
 
 Откройте **Actions → Build and test → нужный запуск → Artifacts**. Отчёт xUnit доступен в `test-results`, если создан TRX. После успешной проверки дистрибутив и файл SHA-256 доступны в `windows-x64`. Срок хранения в Actions — 7 дней. В Git эти файлы не попадают.
 
@@ -34,7 +35,7 @@ Workflow `.github/workflows/build.yml` работает на Windows x64. Вер
 ```powershell
 git fetch origin --tags
 git status -sb
-$project = [xml](Get-Content OpenCodeGoAdapter/OpenCodeGoAdapter.csproj -Raw)
+$project = [xml](Get-Content Directory.Build.props -Raw)
 $version = $project.Project.PropertyGroup.Version | Where-Object { $_ }
 $tag = "v$version"
 if (git tag --list $tag) { throw "Тег $tag уже существует" }

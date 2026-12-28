@@ -1,6 +1,12 @@
 <Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Adapter.Core/Adapter.Core.csproj" />
+    <Project Path="src/Adapter.Server/Adapter.Server.csproj" />
+    <Project Path="src/Adapter.CLI/Adapter.CLI.csproj" />
+    <Project Path="src/Adapter.Desktop/Adapter.Desktop.csproj" />
+  </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Adapter.Core.Tests/Adapter.Core.Tests.csproj" />
     <Project Path="tests/Adapter.Tests/Adapter.Tests.csproj" />
   </Folder>
-  <Project Path="OpenCodeGoAdapter/OpenCodeGoAdapter.csproj" />
 </Solution>

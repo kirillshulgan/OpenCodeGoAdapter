@@ -5,8 +5,8 @@ param([switch]$Offline)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    $project = 'OpenCodeGoAdapter/OpenCodeGoAdapter.csproj'
-    $version = ([xml](Get-Content $project -Raw)).Project.PropertyGroup.Version | Where-Object { $_ }
+    $project = 'src/Adapter.CLI/Adapter.CLI.csproj'
+    $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version | Where-Object { $_ }
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected release version' }
     $name = "OpenCodeGoAdapter-$version-win-x64"
     $output = Join-Path $PSScriptRoot "artifacts/$version/single-file"
@@ -22,9 +22,9 @@ try {
         --artifacts-path "$work/build" -o $publish -warnaserror @extra
     if ($LASTEXITCODE) { throw 'Publish failed' }
 
-    $files = @('LICENSE.txt', 'OpenCodeGoAdapter.exe')
+    $files = @('LICENSE.txt', 'AdapterCLI.exe')
     if (Compare-Object $files (Get-ChildItem $publish -Force -Name)) { throw 'Unexpected publish contents' }
-    if ((Get-Item "$publish/OpenCodeGoAdapter.exe").VersionInfo.ProductVersion -ne $version) {
+    if ((Get-Item "$publish/AdapterCLI.exe").VersionInfo.ProductVersion -ne $version) {
         throw 'Unexpected executable version'
     }
     $license = Get-Content "$publish/LICENSE.txt" -Raw

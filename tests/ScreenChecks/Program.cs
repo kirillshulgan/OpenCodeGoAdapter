@@ -178,5 +178,6 @@ try
 finally
 {
     File.Delete(settings.SettingsPath);
+    File.Delete(settings.SharedPath);
     temp.Delete();
 }

@@ -34,7 +34,7 @@ public sealed class CredentialTests : TestApp
     [Fact]
     public async Task LegacySettingsAreImportedOnlyOnceWithoutChangingOriginal()
     {
-        await Settings.SaveAsync(Settings.Current with { Language = "en" });
+        await File.WriteAllTextAsync(Settings.SettingsPath, """{"Language":"en"}""");
         var paths = new ApplicationPaths(Path.Combine(Paths.DirectoryPath, "user"));
         using var current = ActivatorUtilities.CreateInstance<ConsoleSettingsService>(App.Services, paths);
         await current.LoadAsync();
@@ -148,6 +148,41 @@ public sealed class CredentialTests : TestApp
     private Task<bool> Show(CredentialService service, ScriptedTerminal terminal, bool first = true) =>
         new ConnectionScreen(service, terminal, Get<LocalizationService>(), Settings, Get<IHttpClientFactory>())
             .ShowAsync(first, "http://127.0.0.1:5150", default);
+
+    [Theory]
+    [InlineData("ru")]
+    [InlineData("en")]
+    public async Task ProfileConsoleImportsAndChangesSelectionWithoutShowingSecrets(string locale)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var service = Service();
+        service.Save(Pair());
+        var terminal = new ScriptedTerminal();
+        var language = Get<LocalizationService>();
+        language.SetLanguage(locale);
+        ProfileScreen Screen(AdapterProfile[] profiles) => new(new ProfileManager(Paths, new ProfileStore(Paths), profiles), profiles,
+            terminal, language, service, Get<Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions>>(),
+            Get<IHttpClientFactory>());
+        terminal.Press(I, C, Enter, Escape);
+        await Screen([]).ShowAsync(true, default);
+        Assert.Equal(service.LocalKey, terminal.Copied);
+        Assert.Equal(Pair(), new CredentialStore(Paths).Load());
+        var profiles = AdapterProfiles.Load(Paths);
+        Assert.Equal(ClientMode.Copilot, profiles[0].Settings.Compatibility);
+        terminal.Press(N);
+        terminal.Type("Reserve");
+        terminal.Type("private-reserve");
+        terminal.Press(DownArrow, P, S, Escape);
+        await Screen(profiles).ShowAsync(false, default);
+        Assert.Equal(KeyMode.Pinned, profiles[0].Settings.Selection);
+        Assert.Equal("private-reserve", AdapterProfiles.Load(Paths)[0].Candidates().Single().Secret);
+        foreach (var page in terminal.Pages)
+        {
+            Assert.DoesNotContain("private-reserve", page);
+            Assert.DoesNotContain(service.LocalKey, page);
+            Assert.DoesNotContain(service.UpstreamKey, page);
+        }
+    }
 
     [Fact]
     public async Task WizardGeneratesAndCopiesOnlyLocalKeyWithoutEchoingInput()

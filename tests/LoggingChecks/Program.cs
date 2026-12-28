@@ -19,6 +19,7 @@ try
 finally
 {
     File.Delete(Path.Combine(temp.FullName, "consolesettings.json"));
+    File.Delete(Path.Combine(temp.FullName, "settings.json"));
     temp.Delete();
 }
 
@@ -130,7 +131,7 @@ static async Task CheckOutput(IServiceProvider services, ConsoleSettingsService 
     var formatter = services.GetRequiredService<RequestLogFormatter>();
     var buffer = services.GetRequiredService<LogBuffer>();
     buffer.Clear();
-    var logger = new AdapterLogger(settings, buffer, state,
+    var logger = new AdapterLogger(settings, buffer,
         services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions>>());
     using var writer = new ConsoleLogWriter(logger, formatter, settings, state);
     await settings.SaveAsync(settings.Current with { UseColors = false });
