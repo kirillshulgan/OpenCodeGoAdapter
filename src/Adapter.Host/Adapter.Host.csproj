@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>AdapterHost</AssemblyName>
+    <RootNamespace>OpenCodeGoAdapter.Host</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultContentItems>false</EnableDefaultContentItems>
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+    <DebugType Condition="'$(Configuration)' == 'Release'">embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Share the version reader without bringing local credential stores or UI onto the server. -->
+    <Compile Include="../Adapter.Core/AdapterVersion.cs" Link="AdapterVersion.cs" />
+    <Compile Include="../Adapter.Core/Proxy/UpstreamTarget.cs" Link="UpstreamTarget.cs" />
+    <Compile Include="../Adapter.Server/Proxy/HostProtocol.cs" Link="HostProtocol.cs" />
+    <InternalsVisibleTo Include="Adapter.Host.Tests" />
+    <InternalsVisibleTo Include="HostEndToEnd" />
+  </ItemGroup>
+</Project>

@@ -19,8 +19,20 @@ public sealed class CredentialService(CredentialStore store, string? localOverri
     public bool UpstreamFromEnvironment => !string.IsNullOrEmpty(upstreamOverride);
     public string LocalKey => LocalFromEnvironment ? localOverride! : _saved.AdapterKey ?? "";
     public string UpstreamKey => UpstreamFromEnvironment ? upstreamOverride! : _saved.UpstreamApiKey ?? "";
-    public bool Ready => IsValid(LocalKey) && IsValid(UpstreamKey) && LocalKey != UpstreamKey;
+    public bool Ready => TryGetPair(out _, out _);
     public bool ReadFailed { get; private set; }
+
+    // Read both values from one published snapshot, including during a save or deletion.
+    public bool TryGetPair(out string local, out string upstream)
+    {
+        var saved = _saved;
+        local = LocalFromEnvironment ? localOverride! : saved.AdapterKey ?? "";
+        upstream = UpstreamFromEnvironment ? upstreamOverride! : saved.UpstreamApiKey ?? "";
+        return IsValidPair(local, upstream);
+    }
+
+    public static bool IsValidPair(string? local, string? upstream) =>
+        IsValid(local) && IsValid(upstream) && local != upstream;
 
     public static bool IsValid(string? key) =>
         key is { Length: > 0 and <= 4096 } && key.All(c => c is >= '!' and <= '~') &&
@@ -46,6 +58,8 @@ public sealed class CredentialService(CredentialStore store, string? localOverri
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
             or CryptographicException or JsonException or FormatException or PlatformNotSupportedException)
         {
+            // Do not continue with stale file credentials after a failed reload.
+            _saved = Empty();
             ReadFailed = true;
         }
     }
@@ -66,7 +80,7 @@ public sealed class CredentialService(CredentialStore store, string? localOverri
         };
         var local = LocalFromEnvironment ? localOverride : next.AdapterKey;
         var upstream = UpstreamFromEnvironment ? upstreamOverride : next.UpstreamApiKey;
-        if (!IsValid(local) || !IsValid(upstream) || local == upstream ||
+        if (!IsValidPair(local, upstream) ||
             (next.AdapterKey != null && next.AdapterKey == next.UpstreamApiKey))
             throw new ArgumentException("Invalid credentials.");
         store.Save(next);

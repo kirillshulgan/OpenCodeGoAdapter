@@ -1,0 +1,7 @@
+{
+  "ListenUrl": "http://127.0.0.1:5160",
+  "ShutdownTimeoutSeconds": 10,
+  "RequestTimeoutSeconds": 1800,
+  "MaxConcurrentRequests": 32,
+  "Devices": []
+}

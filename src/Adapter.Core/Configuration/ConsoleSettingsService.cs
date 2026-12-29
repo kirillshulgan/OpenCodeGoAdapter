@@ -31,6 +31,7 @@ public sealed class ConsoleSettingsService : IDisposable
         WriteIndented = true,
 
         PropertyNameCaseInsensitive = true,
+        AllowDuplicateProperties = false,
 
         ReadCommentHandling = JsonCommentHandling.Skip,
 
@@ -74,6 +75,16 @@ public sealed class ConsoleSettingsService : IDisposable
 
     public SharedSettings Shared => Current.SharedCopy();
 
+    /// <summary>Updates common preferences without replacing the CLI appearance file.</summary>
+    public Task SaveSharedAsync(SharedSettings shared, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(shared);
+        return UpdateSharedAsync(_ => shared, cancellationToken);
+    }
+
+    public Task SetPrimaryRouteModeAsync(RouteMode mode, CancellationToken cancellationToken = default) =>
+        UpdateSharedAsync(current => current with { PrimaryRouteMode = mode }, cancellationToken);
+
     // Commit the route first: credentials that would let the next start bypass setup must never
     // become usable with the previous route. Publish only after the atomic credential write.
     public async Task<OperationResult> SaveSetupAsync(RouteMode mode, CredentialService credentials,
@@ -110,16 +121,14 @@ public sealed class ConsoleSettingsService : IDisposable
         return new OperationResult(OperationStatus.Saved);
     }
 
-    /// <summary>Updates common preferences without replacing the CLI appearance file.</summary>
-    public async Task SaveSharedAsync(SharedSettings shared, CancellationToken cancellationToken = default)
+    private async Task UpdateSharedAsync(Func<SharedSettings, SharedSettings> change, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(shared);
         await _fileLock.WaitAsync(cancellationToken);
         try
         {
             await RecoverAsync();
-            var next = new ConsoleSettings(shared, Current.Appearance());
-            Validate(next);
+            var next = new ConsoleSettings(change(Shared), Current.Appearance());
+            Validate(next, forWrite: true);
             if (!File.Exists(SharedPath))
                 throw new InvalidOperationException("Load settings before updating shared preferences.");
             await ReplaceAsync(SharedPath, JsonSerializer.SerializeToUtf8Bytes<SharedSettings>(next, JsonOptions),
@@ -134,6 +143,21 @@ public sealed class ConsoleSettingsService : IDisposable
     /// Событие успешного изменения настроек.
     /// </summary>
     public event Action<ConsoleSettings>? SettingsChanged;
+
+    private static ConsoleSettings ReadSettings(JsonElement json)
+    {
+        var value = json.Deserialize<ConsoleSettings>(JsonOptions) ?? throw new JsonException();
+        bool Has(string name) => json.EnumerateObject().Any(p =>
+            p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        var version = Has(nameof(SharedSettings.SchemaVersion)) ? value.SchemaVersion : 1;
+        if (version is not (1 or 2)) throw new JsonException("Unsupported settings schema.");
+        return value with
+        {
+            SchemaVersion = 2,
+            PrimaryRouteMode = Has(nameof(SharedSettings.PrimaryRouteMode)) ? value.PrimaryRouteMode :
+                version == 1 ? RouteMode.Direct : RouteMode.Invalid
+        };
+    }
 
     /// <summary>
     /// Загружает настройки.
@@ -157,21 +181,22 @@ public sealed class ConsoleSettingsService : IDisposable
                 : typeof(ConsoleSettingsService).Assembly.GetManifestResourceStream(FileName)
                     ?? throw new InvalidOperationException($"Missing resource: {FileName}"))
             {
-                loadedSettings = await JsonSerializer.DeserializeAsync<ConsoleSettings>(
-                    stream, JsonOptions, cancellationToken)
-                    ?? throw new JsonException("Console settings cannot be null.");
+                loadedSettings = ReadSettings(await JsonSerializer.DeserializeAsync<JsonElement>(
+                    stream, JsonOptions, cancellationToken));
             }
 
             if (hasShared)
             {
-                var shared = JsonSerializer.Deserialize<SharedSettings>(
-                    await File.ReadAllBytesAsync(SharedPath, cancellationToken), JsonOptions)
-                    ?? throw new JsonException();
+                var shared = ReadSettings(JsonSerializer.Deserialize<JsonElement>(
+                    await File.ReadAllBytesAsync(SharedPath, cancellationToken), JsonOptions));
                 loadedSettings = new ConsoleSettings(shared, loadedSettings.Appearance());
             }
             Validate(loadedSettings);
-            if (!hasProfile || !hasShared)
+            if (!hasShared)
                 await WriteFileAsync(loadedSettings, cancellationToken);
+            else if (!hasProfile)
+                await ReplaceAsync(_settingsPath, JsonSerializer.SerializeToUtf8Bytes(loadedSettings.Appearance(), JsonOptions),
+                    cancellationToken);
             Volatile.Write(
                 ref _current,
                 loadedSettings);
@@ -231,7 +256,7 @@ public sealed class ConsoleSettingsService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        Validate(settings);
+        Validate(settings, forWrite: true);
 
         await _fileLock.WaitAsync(cancellationToken);
 
@@ -269,16 +294,18 @@ public sealed class ConsoleSettingsService : IDisposable
         CancellationToken cancellationToken = default)
     {
         return SaveAsync(
-            ConsoleSettings.CreateDefault(),
+            ConsoleSettings.CreateDefault() with { PrimaryRouteMode = Current.PrimaryRouteMode },
             cancellationToken);
     }
 
     /// <summary>
     /// Проверяет корректность настроек.
     /// </summary>
-    private static void Validate(
-        ConsoleSettings settings)
+    private static void Validate(ConsoleSettings settings, bool forWrite = false)
     {
+        if (forWrite && settings.PrimaryRouteMode is not (RouteMode.Direct or RouteMode.AdapterHost))
+            throw new InvalidOperationException("Correct the primary route before saving settings.");
+
         Validator.ValidateObject(
             settings,
             new ValidationContext(settings),

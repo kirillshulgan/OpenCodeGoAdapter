@@ -12,6 +12,19 @@ public sealed class OpenCodeAdapterOptions
 
     public void UseCredentials(CredentialService service) => _credentials = service;
 
+    public bool TryGetPrimaryProviderKey(out string key)
+    {
+        // In profile mode the option fields are not a fallback pool.
+        if (Profiles.Length != 0)
+        {
+            key = "";
+            return false;
+        }
+        if (_credentials != null) return _credentials.TryGetPair(out _, out key);
+        key = UpstreamApiKey;
+        return CredentialService.IsValidPair(AdapterKey, key);
+    }
+
     public const string SectionName = "OpenCodeAdapter";
 
     /// <summary>
@@ -95,7 +108,9 @@ public sealed class OpenCodeAdapterOptions
         (!string.IsNullOrEmpty(AdapterKey) && value.Contains(AdapterKey, StringComparison.Ordinal)) ||
         (!string.IsNullOrEmpty(UpstreamApiKey) && value.Contains(UpstreamApiKey, StringComparison.Ordinal)) ||
         value.Contains("Authorization", StringComparison.OrdinalIgnoreCase) ||
-        value.Contains("Bearer ", StringComparison.OrdinalIgnoreCase);
+        value.Contains("Bearer ", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("X-Adapter-Provider-Key", StringComparison.OrdinalIgnoreCase) ||
+        HostConnection.ContainsTokenPattern(value);
 
     /// <summary>
     /// Проверяет корректность локального адреса.

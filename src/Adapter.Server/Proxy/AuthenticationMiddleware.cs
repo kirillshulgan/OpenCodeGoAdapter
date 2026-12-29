@@ -74,6 +74,17 @@ public sealed class AuthenticationMiddleware
             return;
         }
 
+        // Only the local transport may originate Host control fields. Reject even empty or unknown
+        // fields before session resolution, key selection or any network operation.
+        if (context.Request.Headers.Keys.Any(HostProtocol.IsReserved))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(
+                new { error = new { message = "Reserved adapter header.", type = "invalid_request_error" } },
+                cancellationToken: context.RequestAborted);
+            return;
+        }
+
         await _next(context);
     }
 }

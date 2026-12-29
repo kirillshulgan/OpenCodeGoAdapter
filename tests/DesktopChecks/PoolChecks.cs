@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Credentials;
 using OpenCodeGoAdapter.Hosting;
+using OpenCodeGoAdapter.Proxy;
 
 internal sealed partial class Checks
 {
@@ -107,7 +108,7 @@ internal sealed partial class Checks
         dialog.Picker.SelectedIndex = 1;
         await Run(dialog.Delete);
         Check(prompts == 5 && live[0].Keys.Length == 1 && dialog.Picker.Items.Count == 1 &&
-            Directory.GetFiles(paths.DirectoryPath, "dpapi_*.bin").Length == 2, "Delete and DPAPI cleanup");
+            HasProfileSecrets(paths, 2), "Delete and DPAPI cleanup");
         dialog.Close();
         await WaitAsync(() => !model.Busy, "Pool close");
         Check(!model.RestartPending && model.Profiles.Single().PoolAvailable, "Pool triggered restart");
@@ -121,6 +122,7 @@ internal sealed partial class Checks
         var s = AdapterProfiles.Load(paths).Single().Settings with
         {
             UpstreamBaseUrl = "https://opencode.ai/inference/go/v1/", Quota = QuotaSource.Go,
+            RouteMode = RouteMode.AdapterHost,
             KeyEnvs = Enumerable.Range(1, 21).Select(i => $"SAMPLE_{i}").ToArray(),
             LocalKeyEnv = "LOCAL", Aliases = [], DisabledKeys = [], Selection = KeyMode.Auto, SelectedKey = null
         };
@@ -155,13 +157,18 @@ internal sealed partial class Checks
         dialog.Close();
     }
 
-    private sealed class UsageHandler : HttpMessageHandler, IHttpClientFactory
+    private sealed class UsageHandler : IProviderChecks
     {
         public int Calls;
-        public HttpClient CreateClient(string name) => new(this, false);
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        public ProviderRead Capture(RouteMode mode, HostOperation operation)
+        {
+            Check(mode == RouteMode.AdapterHost && operation == HostOperation.GoUsage, "Go route");
+            return SendAsync;
+        }
+        private Task<HttpResponseMessage> SendAsync(string key, CancellationToken token)
         {
             Interlocked.Increment(ref Calls);
+            Check(key == $"SAMPLE_{Calls}", "Go slot");
             return Task.FromResult(new HttpResponseMessage(Calls == 1 ? HttpStatusCode.OK : HttpStatusCode.Unauthorized)
             {
                 Content = new StringContent("""

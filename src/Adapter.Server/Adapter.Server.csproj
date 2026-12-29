@@ -16,5 +16,6 @@
     <Using Include="Microsoft.Extensions.Logging" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Adapter.Core/Adapter.Core.csproj" />
+    <InternalsVisibleTo Include="Adapter.Tests" />
   </ItemGroup>
 </Project>

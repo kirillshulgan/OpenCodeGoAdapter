@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using OpenCodeGoAdapter.Proxy;
 
 namespace OpenCodeGoAdapter.Configuration;
 
@@ -53,25 +54,35 @@ public sealed partial class ProviderKey
         return consumed == reset.Length && seconds is > 0 and <= 2678400 ? TimeSpan.FromSeconds(seconds) : null;
     }
 
-    public async Task RefreshGoAsync(HttpClient client, CancellationToken token)
+    internal async Task RefreshGoAsync(ProviderRead? read, CancellationToken token)
     {
         await _refresh.WaitAsync(token);
         try
         {
+            if (read == null)
+            {
+                // No network attempt: a newly configured route can be used immediately.
+                lock (_gate) _stale = true;
+                return;
+            }
             var now = DateTimeOffset.UtcNow;
             if (now - _lastCheck < TimeSpan.FromMinutes(1)) return;
             _lastCheck = now;
-            using var request = new HttpRequestMessage(HttpMethod.Get, "https://opencode.ai/inference/go/v1/usage");
-            request.Headers.Authorization = new("Bearer", Secret);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            using var response = await client.SendAsync(request, timeout.Token);
+            using var response = await read(Secret, timeout.Token);
             response.EnsureSuccessStatusCode();
-            using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
+            const int maxBytes = 64 * 1024;
+            if (response.Content.Headers.ContentLength > maxBytes) throw new InvalidDataException();
+            await response.Content.LoadIntoBufferAsync(maxBytes, timeout.Token);
+            var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+            if (bytes.Length > maxBytes) throw new InvalidDataException();
+            using var json = JsonDocument.Parse(bytes);
+            timeout.Token.ThrowIfCancellationRequested();
             ApplyGo(json.RootElement, now);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException
-            or KeyNotFoundException or FormatException or IOException or OperationCanceledException)
+            or KeyNotFoundException or FormatException or IOException or InvalidDataException or OperationCanceledException)
         {
             token.ThrowIfCancellationRequested();
             lock (_gate) _stale = true;

@@ -12,6 +12,7 @@ global using OpenCodeGoAdapter.Metrics;
 global using OpenCodeGoAdapter.Proxy;
 global using OpenCodeGoAdapter.Sessions;
 using OpenCodeGoAdapter.UI;
+using Microsoft.Extensions.Options;
 
 namespace Adapter.Tests;
 
@@ -43,6 +44,7 @@ public abstract class TestApp : IAsyncLifetime
         {
             o.AdapterKey = "test-local-key";
             o.UpstreamApiKey = "test-provider-key";
+            o.UpstreamBaseUrl = "https://provider.invalid/";
             o.RequestTimeoutMinutes = 1;
         });
         services.AddSingleton<LocalizationService>();
@@ -53,13 +55,14 @@ public abstract class TestApp : IAsyncLifetime
         services.AddSingleton<RequestLogFormatter>();
         services.AddSingleton<SessionResolver>();
         services.AddSingleton<MetricsCollector>();
+        services.AddSingleton<IUpstreamTransport, DirectTransport>();
+        services.AddSingleton<IProviderChecks, ProviderChecks>();
         services.AddSingleton<OpenCodeProxyService>();
-        services.AddHttpClient(OpenCodeProxyService.HttpClientName, client =>
+        services.AddHttpClient(OpenCodeProxyService.HttpClientName, (sp, client) =>
         {
-            client.BaseAddress = ProviderAddress ?? throw new InvalidOperationException("Provider not started");
+            var options = sp.GetRequiredService<IOptions<OpenCodeAdapterOptions>>().Value;
+            client.BaseAddress = new Uri(options.UpstreamBaseUrl);
             client.Timeout = Timeout.InfiniteTimeSpan;
-            client.DefaultRequestHeaders.Authorization = new("Bearer",
-                Get<Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions>>().Value.UpstreamApiKey);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
             UseProxy = false, AllowAutoRedirect = false, UseCookies = false
@@ -67,7 +70,11 @@ public abstract class TestApp : IAsyncLifetime
         App = builder.Build();
     }
 
-    protected Uri? ProviderAddress { get; set; }
+    protected Uri ProviderAddress
+    {
+        get => new(Get<IOptions<OpenCodeAdapterOptions>>().Value.UpstreamBaseUrl);
+        set => Get<IOptions<OpenCodeAdapterOptions>>().Value.UpstreamBaseUrl = value.AbsoluteUri;
+    }
     public virtual Task InitializeAsync() => Task.CompletedTask;
 
     public virtual async Task DisposeAsync()

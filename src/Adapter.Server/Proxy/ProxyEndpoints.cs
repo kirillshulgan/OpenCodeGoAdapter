@@ -23,8 +23,10 @@ public static class ProxyEndpoints
                 return;
             }
 
-            foreach (var profile in options.Profiles)
+            var profiles = options.Profiles;
+            for (var index = 0; index < profiles.Length; index++)
             {
+                var profile = Volatile.Read(ref profiles[index]);
                 if (!profile.Settings.Enabled ||
                     !profile.Matches(context.Connection.LocalIpAddress, context.Connection.LocalPort) ||
                     !path.StartsWithSegments(profile.Path, out var remaining) ||
@@ -68,13 +70,11 @@ public static class ProxyEndpoints
             "/v1/models",
             async (
                 HttpContext context,
+                ConsoleSettingsService settings,
                 OpenCodeProxyService proxy) =>
             {
-                await proxy.ForwardAsync(
-                    context,
-                    HttpMethod.Get,
-                    "models",
-                    null);
+                var route = proxy.CaptureRoute(context, HostOperation.Models, settings.Current.PrimaryRouteMode);
+                await proxy.ForwardAsync(context, route, null);
             });
 
         endpoints.MapGet("/v1/keys/usage", (HttpContext context) =>
@@ -90,11 +90,14 @@ public static class ProxyEndpoints
             "/v1/chat/completions",
             async (
                 HttpContext context,
+                ConsoleSettingsService settings,
                 SessionResolver sessionResolver,
                 IHostApplicationLifetime lifetime,
                 OpenCodeProxyService proxy,
                 AdapterLogger logger) =>
             {
+                // Capture before the first asynchronous body read. Profile routes were pinned by middleware.
+                var route = proxy.CaptureRoute(context, HostOperation.Chat, settings.Current.PrimaryRouteMode);
                 SessionResolutionResult session;
 
                 try
@@ -120,11 +123,7 @@ public static class ProxyEndpoints
                     return;
                 }
 
-                await proxy.ForwardAsync(
-                    context,
-                    HttpMethod.Post,
-                    "chat/completions",
-                    session);
+                await proxy.ForwardAsync(context, route, session);
             });
 
         return endpoints;

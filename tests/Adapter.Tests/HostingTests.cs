@@ -46,6 +46,7 @@ public sealed class HostingTests
             await using var app = builder.Build();
             using var client = app.Services.GetRequiredService<IHttpClientFactory>()
                 .CreateClient(OpenCodeProxyService.HttpClientName);
+            Assert.Null(client.DefaultRequestHeaders.Authorization);
             Assert.Equal($"OpenCodeGoAdapter/{OpenCodeGoAdapter.AdapterVersion.Value}",
                 client.DefaultRequestHeaders.UserAgent.ToString());
         }

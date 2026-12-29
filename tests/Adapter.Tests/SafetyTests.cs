@@ -30,6 +30,25 @@ public sealed class SafetyTests : TestApp
     }
 
     [Fact]
+    public void DeviceTokenPatternIsFilteredBeforeTruncationWithoutLoadingHostSettings()
+    {
+        var logger = Get<AdapterLogger>();
+        var token = string.Concat(Enumerable.Repeat("aB09", 16));
+        var id = Guid.NewGuid().ToString("D");
+        logger.Request(new RequestLogData { StatusCode = 500, Model = "prefix-" + token + "-end", InteractionId = id });
+        logger.Error("Logging.SystemEvent", new string('z', 240) + token, "x-ADAPTER-provider-KEY: sample",
+            token[..63], "alpha-" + token[..32] + "-" + token[32..]);
+        var entries = Get<LogBuffer>().GetSnapshot();
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("[redacted]", entries[0].Request!.Model);
+        Assert.Equal(id, entries[0].Request!.InteractionId);
+        Assert.Equal("[redacted]", entries[1].Arguments[0]);
+        Assert.Equal("[redacted]", entries[1].Arguments[1]);
+        Assert.Equal(token[..63], entries[1].Arguments[2]);
+        Assert.Equal("alpha-" + token[..32] + "-" + token[32..], entries[1].Arguments[3]);
+    }
+
+    [Fact]
     public void DeliveryBurstsDoNotSkewSessionOrGlobalAverages()
     {
         var collector = Metrics;

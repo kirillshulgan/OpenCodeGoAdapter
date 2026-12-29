@@ -9,11 +9,16 @@ using static HostEndToEnd.Scenario;
 var mode = args switch
 {
     [] => RunMode.Normal,
+    ["--faults"] => RunMode.HostFaults,
+    ["--local-timeout"] => RunMode.LocalTimeout,
+    ["--lifecycle"] => RunMode.Lifecycle,
+    ["--restart"] => RunMode.Restart,
     ["--route-switch"] => RunMode.RouteSwitch,
     ["--host"] => RunMode.Child,
-    _ => throw new ArgumentException("Use --route-switch or no arguments.")
+    _ => throw new ArgumentException("Use --faults, --local-timeout, --lifecycle, --restart, --route-switch or no arguments.")
 };
-using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(
+    mode is RunMode.Child or RunMode.LocalTimeout ? 110 : 60));
 var token = deadline.Token;
 if (mode == RunMode.Child)
 {
@@ -39,13 +44,15 @@ try
     using var child = HostProcess.Start(root.CreateSubdirectory("host").FullName);
     try
     {
-        var lifecycle = mode is RunMode.RouteSwitch
+        var lifecycle = mode is RunMode.Lifecycle or RunMode.Restart or RunMode.RouteSwitch
             ? new LifecycleScenario(child, provider, mode) : null;
+        var faults = mode is RunMode.HostFaults or RunMode.LocalTimeout
+            ? new FaultScenario(mode, provider.Primary, () => child.StandardInput.WriteLineAsync("cut")) : null;
         if (lifecycle != null) origin.Run(lifecycle.HandleAsync);
-        else origin.Run(provider.HandleAsync);
+        else origin.Run(faults == null ? provider.HandleAsync : faults.HandleAsync);
         await origin.StartAsync(token);
         var port = new Uri(origin.Urls.Single()).Port;
-        var setup = new HostProcess.Setup(digest, port, cert.RawData);
+        var setup = new HostProcess.Setup(digest, port, cert.RawData, mode);
         await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(setup));
         var line = await child.StandardOutput.ReadLineAsync(token);
         var ready = JsonSerializer.Deserialize<HostProcess.Ready>(line ?? throw new IOException("Host exited."))!;
@@ -53,11 +60,10 @@ try
         Console.WriteLine($"Adapter PID {Environment.ProcessId}, Host PID {ready.Pid}");
         using var ingress = X509CertificateLoader.LoadCertificate(ready.Certificate);
         var scenario = new Scenario(provider, port, cert, ready.Port, ingress);
-        await scenario.RunAsync(root.CreateSubdirectory("adapter").FullName, device, lifecycle, token);
-        await child.StandardInput.WriteLineAsync("stop");
-        var stopped = await child.StandardOutput.ReadLineAsync(token);
-        await child.WaitForExitAsync(token);
-        Check(stopped == (mode == RunMode.RouteSwitch ? "stopped 2" : "stopped 6") && child.ExitCode == 0 && provider.Calls == (mode == RunMode.Normal ? 7 : 0), "Host relay count and exit");
+        await scenario.RunAsync(root.CreateSubdirectory("adapter").FullName, device, faults, lifecycle, token);
+        if (mode != RunMode.Lifecycle)
+            await HostProcess.StopAsync(child, mode is RunMode.Restart or RunMode.RouteSwitch ? 2 : faults?.ExpectedCalls ?? 6, token);
+        Check(provider.Calls == (mode == RunMode.Normal ? 7 : 0), "normal provider count");
     }
     finally
     {
@@ -75,4 +81,4 @@ Console.WriteLine(mode == RunMode.Normal
     ? "PASS HostEndToEnd: 6 relayed + 1 direct provider requests; 5 completed chats; clean shutdown."
     : $"PASS HostEndToEnd {mode}: no replay or direct fallback; clean shutdown.");
 
-internal enum RunMode { Normal, RouteSwitch, Child }
+internal enum RunMode { Normal, HostFaults, LocalTimeout, Lifecycle, Restart, RouteSwitch, Child }

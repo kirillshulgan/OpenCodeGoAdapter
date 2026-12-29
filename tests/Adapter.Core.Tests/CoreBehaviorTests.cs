@@ -1,4 +1,5 @@
 using System.Net;
+using OpenCodeGoAdapter.Proxy;
 
 namespace Adapter.Core.Tests;
 
@@ -189,8 +190,8 @@ public sealed class CoreBehaviorTests : CoreFixture
     [Fact]
     public async Task ConnectionCheckReturnsOnlyStatusAndLocalizedKeys()
     {
-        using var client = new HttpClient(new FakeProvider()) { BaseAddress = new Uri("https://mock.invalid/v1/") };
-        var result = await ConnectionCheck.CheckModelsAsync(client, default);
+        var credentials = new CredentialService(new CredentialStore(Paths), "local-test", "provider-test");
+        var result = await ConnectionCheck.CheckModelsAsync(RouteMode.Direct, credentials, new FakeProvider(), default);
         Assert.Equal(401, result.HttpStatus);
         Assert.False(result.Succeeded);
         Assert.DoesNotContain("private", result.ToString());
@@ -205,13 +206,18 @@ public sealed class CoreBehaviorTests : CoreFixture
         }
     }
 
-    private sealed class FakeProvider : HttpMessageHandler
+    private sealed class FakeProvider : IProviderChecks
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        public ProviderRead Capture(RouteMode mode, HostOperation operation)
         {
-            Assert.Equal("/v1/models", request.RequestUri!.AbsolutePath);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
-                { Content = new StringContent("private") });
+            Assert.Equal(RouteMode.Direct, mode);
+            Assert.Equal(HostOperation.Models, operation);
+            return (key, _) =>
+            {
+                Assert.Equal("provider-test", key);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    { Content = new StringContent("private") });
+            };
         }
     }
 }

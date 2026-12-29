@@ -13,8 +13,11 @@ public record SharedSettings
     /// <summary>
     /// Версия схемы файла настроек.
     /// </summary>
-    [Range(1, 1)]
-    public int SchemaVersion { get; init; } = 1;
+    [Range(2, 2)]
+    public int SchemaVersion { get; init; } = 2;
+
+    [System.Text.Json.Serialization.JsonConverter(typeof(RouteModeConverter))]
+    public RouteMode PrimaryRouteMode { get; init; } = RouteMode.Direct;
 
     /// <summary>
     /// Язык пользовательского интерфейса.

@@ -15,6 +15,8 @@ public sealed record ProfileSettings
 {
     public required string Url { get; init; }
     public required string UpstreamBaseUrl { get; init; }
+    [JsonConverter(typeof(RouteModeConverter))]
+    public RouteMode RouteMode { get; init; } = RouteMode.Direct;
     public required string LocalKeyEnv { get; init; }
     public required string[] KeyEnvs { get; init; }
     public string Id { get; init; } = "";
@@ -60,9 +62,13 @@ public sealed class AdapterProfile(ProfileSettings settings, string localKey, Pr
 
 public static class AdapterProfiles
 {
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record Manifest(int SchemaVersion, JsonElement Profiles);
+
     internal static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
+        AllowDuplicateProperties = false,
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
     };
 
@@ -74,9 +80,26 @@ public static class AdapterProfiles
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
 
-        var settings = JsonSerializer.Deserialize<ProfileSettings[]>(json, Json);
+        var root = JsonSerializer.Deserialize<JsonElement>(json, Json);
+        var legacy = root.ValueKind == JsonValueKind.Array;
+        if (!legacy)
+        {
+            var manifest = root.Deserialize<Manifest>(Json);
+            if (manifest is not { SchemaVersion: 2, Profiles.ValueKind: JsonValueKind.Array })
+                throw new InvalidDataException("Unsupported profiles.json schema.");
+            root = manifest.Profiles;
+        }
+        var settings = root.Deserialize<ProfileSettings[]>(Json);
         if (settings is not { Length: > 0 })
             throw new InvalidDataException("profiles.json requires at least one profile.");
+        // Only an entirely legacy array may omit routes. A mixed array must not leak to Direct.
+        if (!legacy || root.EnumerateArray().Any(p => p.ValueKind == JsonValueKind.Object &&
+            p.TryGetProperty(nameof(ProfileSettings.RouteMode), out _)))
+        {
+            for (var i = 0; i < settings.Length; i++)
+                if (settings[i] is { } item && !root[i].TryGetProperty(nameof(ProfileSettings.RouteMode), out _))
+                    settings[i] = item with { RouteMode = RouteMode.Invalid };
+        }
         return Create(settings, new ProfileStore(paths).Lookup);
     }
 
@@ -94,7 +117,7 @@ public static class AdapterProfiles
         var profiles = new List<AdapterProfile>();
         foreach (var item in settings)
         {
-            if (item is null || item.Id is null || item.Name is null ||
+            if (item is null || item.Id is null || item.Name is null || !System.Enum.IsDefined(item.RouteMode) ||
                 item.Id.Length > 64 || item.Name.Length > 64 || item.Name.Any(char.IsControl) ||
                 !Regex.IsMatch(item.Id, @"\A[A-Za-z0-9_-]*\z") ||
                 string.IsNullOrEmpty(item.Url) || item.Url.Contains("..") || item.Url.Contains("/./") ||

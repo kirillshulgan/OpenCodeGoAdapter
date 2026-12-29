@@ -89,6 +89,22 @@ jobs:
         timeout-minutes: 3
         run: dotnet run --project tests/HostEndToEnd -c Release
 
+      - name: Host deadline and disconnects before and during SSE
+        timeout-minutes: 2
+        run: dotnet run --project tests/HostEndToEnd -c Release --no-build -- --faults
+
+      - name: Local adapter deadline through Host
+        timeout-minutes: 3
+        run: dotnet run --project tests/HostEndToEnd -c Release --no-build -- --local-timeout
+
+      - name: IDE cancellation and Host shutdown with concurrent Direct SSE
+        timeout-minutes: 2
+        run: dotnet run --project tests/HostEndToEnd -c Release --no-build -- --lifecycle
+
+      - name: Restart local adapter during SSE through Host
+        timeout-minutes: 2
+        run: dotnet run --project tests/HostEndToEnd -c Release --no-build -- --restart
+
       - name: Switch one endpoint route during two active SSE streams
         timeout-minutes: 2
         run: dotnet run --project tests/HostEndToEnd -c Release --no-build -- --route-switch

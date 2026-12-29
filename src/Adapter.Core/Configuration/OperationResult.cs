@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using OpenCodeGoAdapter.Credentials;
+using OpenCodeGoAdapter.Proxy;
 
 namespace OpenCodeGoAdapter.Configuration;
 
-public enum OperationStatus { Failed, Saved, RestartRequired, InvalidProfile, InvalidCredentials, Http, Timeout, InvalidResponse }
+public enum OperationStatus { Failed, Saved, RestartRequired, InvalidProfile, InvalidCredentials, Http, Timeout, InvalidResponse, HostUnavailable }
 
 /// <summary>Safe to display and log. Never carries credentials, response bodies or exception messages.</summary>
 public readonly record struct OperationResult(OperationStatus Status, int? HttpStatus = null)
@@ -24,6 +26,7 @@ public readonly record struct OperationResult(OperationStatus Status, int? HttpS
         OperationStatus.Http => "Connection.HttpStatus",
         OperationStatus.Timeout => "Connection.Timeout",
         OperationStatus.InvalidResponse => "Connection.InvalidModels",
+        OperationStatus.HostUnavailable => "Connection.HostCheckUnavailable",
         _ => "Connection.Failed"
     };
 
@@ -48,14 +51,21 @@ public readonly record struct OperationResult(OperationStatus Status, int? HttpS
 
 public static class ConnectionCheck
 {
-    // The host supplies a configured client. Only the HTTP status crosses the UI boundary.
-    public static async Task<OperationResult> CheckModelsAsync(HttpClient client, CancellationToken token)
+    // Use the saved pair, never a draft or a shared Authorization header.
+    public static async Task<OperationResult> CheckModelsAsync(RouteMode route, CredentialService credentials,
+        IProviderChecks checks, CancellationToken token)
     {
+        if (route is not (RouteMode.Direct or RouteMode.AdapterHost)) return new(OperationStatus.InvalidProfile);
+        if (!credentials.TryGetPair(out _, out var key)) return new(OperationStatus.InvalidCredentials);
+        token.ThrowIfCancellationRequested();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            using var response = await client.GetAsync("models", HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            var read = checks.Capture(route, HostOperation.Models);
+            if (read == null) return new(OperationStatus.HostUnavailable);
+            using var response = await read(key, limit.Token);
+            limit.Token.ThrowIfCancellationRequested();
             return new(OperationStatus.Http, (int)response.StatusCode);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)

@@ -368,6 +368,9 @@ FodyWeavers.xsd
 **/appsettings.Local.json
 **/appsettings.*.Local.json
 **/secrets.json
+adapterhost.local.json
+hostconnection.json
+hostconnection.json.*.tmp
 
 # Per-user adapter credentials
 credentials.json

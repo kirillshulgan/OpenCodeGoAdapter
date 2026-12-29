@@ -21,7 +21,7 @@ internal sealed class Scenario(TestProvider provider, int providerPort, X509Cert
         if (!ok) throw new InvalidOperationException("Failed: " + step);
     }
 
-    public async Task RunAsync(string directory, string device,
+    public async Task RunAsync(string directory, string device, FaultScenario? faults,
         LifecycleScenario? lifecycle, CancellationToken token)
     {
         var paths = new ApplicationPaths(directory);
@@ -30,6 +30,7 @@ internal sealed class Scenario(TestProvider provider, int providerPort, X509Cert
         ProfileSettings Profile(string id, RouteMode route, ClientMode mode, params string[] keys) => new()
         {
             Id = id, Url = $"{url}/{id}/v1", UpstreamBaseUrl = TestTls.Base,
+            RequestTimeoutMinutes = faults?.LocalDeadline == true ? 1 : 30,
             RouteMode = route, Compatibility = mode, LocalKeyEnv = ProfileStore.AddSecret(pending, Secret()),
             KeyEnvs = keys.Select(key => ProfileStore.AddSecret(pending, key)).ToArray()
         };
@@ -77,6 +78,27 @@ internal sealed class Scenario(TestProvider provider, int providerPort, X509Cert
             await lifecycle.RunSwitchAsync(client, server, paths,
                 () => (Volatile.Read(ref _direct), Volatile.Read(ref _remote) - 3), token);
             Check((await server.StopAsync(token)).State == ServerState.Stopped, "shutdown after route switch");
+            return;
+        }
+        if (lifecycle is { Mode: RunMode.Restart })
+        {
+            await lifecycle.RunRestartAsync(client, server, profiles[0], token);
+            Check(_direct == 0 && _remote == 3 + 2, "only setup and two explicit remote POSTs");
+            Check((await server.StopAsync(token)).State == ServerState.Stopped, "local shutdown after restart");
+            return;
+        }
+        if (lifecycle != null)
+        {
+            await lifecycle.RunAsync(client, profiles[0], profiles[1], metrics, token);
+            Check(_direct == 1 && _remote == 3 + 4, "only one direct control and four remote attempts");
+            Check((await server.StopAsync(token)).State == ServerState.Stopped, "local shutdown");
+            return;
+        }
+        if (faults != null)
+        {
+            await faults.RunAsync(client, profiles[0], metrics, token);
+            Check(_direct == 0 && _remote == 3 + faults.ExpectedCalls, "no extra transports");
+            Check((await server.StopAsync(token)).State == ServerState.Stopped, "local shutdown");
             return;
         }
         using (var spoof = new HttpRequestMessage(HttpMethod.Get, profiles[0].Settings.Url + "/models"))

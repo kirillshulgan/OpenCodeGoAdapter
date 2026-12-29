@@ -101,6 +101,42 @@ public sealed class ProxyTests : TestApp
     }
 
     [Fact]
+    public async Task ReservedIdeFieldsAreRejectedAfterAuthenticationBeforeChatAndNetwork()
+    {
+        await Start(_ => Task.CompletedTask);
+        using var wrongKey = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
+        wrongKey.Headers.Authorization = new("Bearer", "wrong-local");
+        wrongKey.Headers.Add(HostProtocol.TargetHeader, "synthetic-marker");
+        using var denied = await _client.SendAsync(wrongKey);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        foreach (var route in new[] { RouteMode.Direct, RouteMode.AdapterHost })
+        {
+            await Settings.SetPrimaryRouteModeAsync(route);
+            foreach (var name in new[] { HostProtocol.TargetHeader, HostProtocol.KeyHeader,
+                         HostProtocol.SourceHeader, "x-AdApTeR-future" })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, Chat)
+                {
+                    Content = new StringContent(Body, Encoding.UTF8, "application/json")
+                };
+                request.Headers.TryAddWithoutValidation(name, new[] { "synthetic-marker", "second" });
+                using var response = await _client.SendAsync(request);
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                Assert.DoesNotContain("synthetic-marker", await response.Content.ReadAsStringAsync());
+                Assert.DoesNotContain(response.Headers, h => HostProtocol.IsReserved(h.Key));
+            }
+            using var models = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
+            models.Headers.TryAddWithoutValidation("X-ADAPTER-empty", "");
+            using var rejected = await _client.SendAsync(models);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
+        Assert.Empty(_received);
+        Assert.Equal(0, Metrics.HistoryCount);
+        Assert.Equal(0, Metrics.ActiveRequestCount);
+    }
+
+    [Fact]
     public async Task RepeatedChatsUseOneUpstreamRequestPerTurnAndStableSessions()
     {
         await Start(context => context.Response.WriteAsJsonAsync(new { choices = Array.Empty<object>() }));
@@ -148,6 +184,44 @@ public sealed class ProxyTests : TestApp
         var snapshot = await Finished(RequestOutcome.HttpError);
         Assert.Equal(status, snapshot.StatusCode);
         Assert.Equal(status == 429 ? 1 : 0, Metrics.GetStatistics().RateLimitedRequests);
+    }
+
+    [Fact]
+    public async Task DirectToolCallIsVisibleBeforeTheStreamEnds()
+    {
+        const string first = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"probe\"}]}}]}\n\n";
+        const string last = "data: [DONE]\n\n";
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Start(async context =>
+        {
+            context.Response.ContentType = "text/event-stream";
+            await context.Response.WriteAsync(first, context.RequestAborted);
+            await context.Response.Body.FlushAsync(context.RequestAborted);
+            await release.Task.WaitAsync(deadline.Token);
+            await context.Response.WriteAsync(last, context.RequestAborted);
+        });
+        using var request = new HttpRequestMessage(HttpMethod.Post, Chat)
+        {
+            Content = new StringContent(Body, Encoding.UTF8, "application/json")
+        };
+        try
+        {
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            var bytes = new byte[Encoding.UTF8.GetByteCount(first)];
+            await stream.ReadExactlyAsync(bytes, deadline.Token);
+            Assert.Equal(first, Encoding.UTF8.GetString(bytes));
+            release.TrySetResult();
+            using var reader = new StreamReader(stream);
+            Assert.Equal(last, await reader.ReadToEndAsync(deadline.Token));
+            Assert.Equal(1, (await Finished(RequestOutcome.Success)).ToolCalls);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Fact]

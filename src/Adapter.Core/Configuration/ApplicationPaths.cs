@@ -4,6 +4,7 @@ public sealed class ApplicationPaths(string directory)
 {
     public string DirectoryPath { get; } = Path.GetFullPath(directory);
     public string CredentialsPath => Path.Combine(DirectoryPath, "credentials.json");
+    public string HostConnectionPath => Path.Combine(DirectoryPath, "hostconnection.json");
     public string SettingsPath => Path.Combine(DirectoryPath, "consolesettings.json");
 
     public static ApplicationPaths ForCurrentUser()

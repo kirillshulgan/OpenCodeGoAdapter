@@ -1,180 +1,158 @@
 using Microsoft.Extensions.Options;
 using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Credentials;
 using OpenCodeGoAdapter.Logging;
 using OpenCodeGoAdapter.Metrics;
 using OpenCodeGoAdapter.Sessions;
 using System.Diagnostics;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace OpenCodeGoAdapter.Proxy;
 
 /// <summary>
-/// Creates and sends requests to the upstream OpenCode Go API.
+/// Owns local key selection, retries, deadlines, response streaming and request accounting.
 /// </summary>
 public sealed class OpenCodeProxyService
 {
-    public const string HttpClientName = "OpenCodeGo";
-    private readonly IHttpClientFactory _httpClientFactory;
+    public const string HttpClientName = DirectTransport.HttpClientName;
+    private readonly IUpstreamTransport _direct;
     private readonly OpenCodeAdapterOptions _options;
     private readonly AdapterLogger _logger;
     private readonly CancellationToken _stopping;
     private readonly MetricsCollector _metricsCollector;
 
     public OpenCodeProxyService(
-        IHttpClientFactory httpClientFactory,
+        IUpstreamTransport transport,
         IOptions<OpenCodeAdapterOptions> options,
         AdapterLogger logger,
         MetricsCollector metricsCollector,
         IHostApplicationLifetime lifetime)
     {
         _stopping = lifetime.ApplicationStopping;
-        _httpClientFactory = httpClientFactory;
+        _direct = transport;
         _options = options.Value;
         _logger = logger;
         _metricsCollector = metricsCollector;
     }
 
-    /// <summary>
-    /// Sends the original request without buffering the upstream response.
-    /// The caller owns and must dispose the returned response.
-    /// </summary>
-    private sealed class ReplayContent(HttpRequest source) : HttpContent
-    {
-        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
-            SerializeToStreamAsync(stream, context, source.HttpContext.RequestAborted);
+    internal sealed record RouteSnapshot(HostOperation Operation, RouteMode Mode, AdapterProfile? Profile,
+        Uri Target, IUpstreamTransport? Transport);
 
-        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context,
-            CancellationToken token)
-        {
-            source.Body.Position = 0;
-            return source.Body.CopyToAsync(stream, token);
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = source.ContentLength ?? 0;
-            return source.ContentLength.HasValue;
-        }
-    }
-
-    private sealed class Attempt
-    {
-        public ProviderKey? Key { get; set; }
-    }
-
-    private async Task<HttpResponseMessage> SendAsync(
-        HttpContext context, HttpMethod method, string endpoint, SessionResolutionResult? session,
-        Attempt attempt, CancellationToken token)
+    internal RouteSnapshot CaptureRoute(HttpContext context, HostOperation operation, RouteMode primaryRoute)
     {
         var profile = context.Features.Get<AdapterProfile>();
+        var mode = profile?.Settings.RouteMode ?? primaryRoute;
+        var baseUrl = profile?.Settings.UpstreamBaseUrl ?? _options.UpstreamBaseUrl;
+        var target = UpstreamTarget.Build(operation, new Uri(baseUrl, UriKind.Absolute));
+        var transport = UpstreamRouting.Select(mode, operation, target, _direct, context.RequestServices, context.Response);
+        return new(operation, mode, profile, target, transport);
+    }
+
+    // Own at most one active slot. A Host failure is an attempt, not a provider-key failure.
+    private sealed class Attempt(bool direct)
+    {
+        private ProviderKey? _key;
+        public bool CountAgainstKey { get; set; }
+        public TimeSpan? Cooldown { get; set; }
+
+        public bool Begin(ProviderKey key)
+        {
+            if (!key.TryBegin(DateTimeOffset.UtcNow)) return false;
+            _key = key;
+            CountAgainstKey = direct;
+            return true;
+        }
+
+        public void Finish(bool failed, long? input = null, long? output = null)
+        {
+            var key = _key;
+            _key = null;
+            key?.Finish(failed && CountAgainstKey, input, output);
+        }
+    }
+
+    private async Task<AttemptResponse?> SendAsync(UpstreamRequest request, AdapterProfile? profile,
+        IUpstreamTransport transport, string? model, Attempt attempt, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         if (profile is null)
-            return await SendOnceAsync(context, method, endpoint, session, null, token);
+        {
+            if (!_options.TryGetPrimaryProviderKey(out var providerKey)) return null;
+            return await transport.SendOnceAsync(request, providerKey, token);
+        }
 
-        HttpResponseMessage? last = null;
         var candidates = profile.Candidates();
-        foreach (var key in candidates)
+        if (candidates.Length == 0 ||
+            candidates.Any(key => !CredentialService.IsValidPair(profile.LocalKey, key.Secret)))
+            return null;
+        HttpResponseMessage? last = null;
+        try
         {
-            if (!key.TryBegin(DateTimeOffset.UtcNow)) continue;
-            attempt.Key = key;
+            foreach (var key in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!attempt.Begin(key)) continue;
+                last?.Dispose();
+                last = null;
+                var result = await transport.SendOnceAsync(request, key.Secret, token);
+                last = result.Response;
+                attempt.CountAgainstKey = result.Source == ResponseSource.Provider;
+                if (!attempt.CountAgainstKey) return result;
+                var reset = profile.Settings.Quota == QuotaSource.Headers
+                    ? key.ObserveLimits(last.Headers, model) : null;
+                if (last.StatusCode != System.Net.HttpStatusCode.TooManyRequests) return result;
+
+                key.RateLimited(last.Headers.RetryAfter,
+                    reset is { } delay ? (int)Math.Ceiling(delay.TotalSeconds) : profile.Settings.CooldownSeconds,
+                    DateTimeOffset.UtcNow);
+                attempt.Finish(true);
+            }
+            var wait = candidates.Min(k => k.Usage().AvailableAt) - DateTimeOffset.UtcNow;
+            var retry = TimeSpan.FromSeconds(Math.Clamp(Math.Ceiling(wait.TotalSeconds), 1, int.MaxValue));
+            if (last is null)
+            {
+                attempt.Cooldown = retry;
+                return null;
+            }
+            last.Headers.RetryAfter = new RetryConditionHeaderValue(retry);
+            return new AttemptResponse(last, ResponseSource.Provider);
+        }
+        catch
+        {
             last?.Dispose();
-            last = await SendOnceAsync(context, method, endpoint, session, key, token);
-            var reset = profile.Settings.Quota == QuotaSource.Headers
-                ? key.ObserveLimits(last.Headers, session?.Model) : null;
-            if (last.StatusCode != System.Net.HttpStatusCode.TooManyRequests)
-                return last;
-
-            key.RateLimited(last.Headers.RetryAfter,
-                reset is { } delay ? (int)Math.Ceiling(delay.TotalSeconds) : profile.Settings.CooldownSeconds,
-                DateTimeOffset.UtcNow);
-            key.Finish(true);
-            attempt.Key = null;
+            throw;
         }
-        var wait = candidates.Min(k => k.Usage().AvailableAt) - DateTimeOffset.UtcNow;
-        var limited = last ?? new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests)
+    }
+
+    private static UpstreamRequest CreateRequest(HttpRequest input, RouteSnapshot route, SessionResolutionResult? session)
+    {
+        var profile = route.Profile;
+        var sendSession = session is not null && (profile is null ||
+            profile.Settings.Compatibility is ClientMode.Copilot or ClientMode.OpenCode ||
+            (profile.Settings.Compatibility == ClientMode.Auto &&
+             session.ResolutionMethod != SessionResolutionMethodEnum.Temporary));
+        return new UpstreamRequest
         {
-            Content = JsonContent.Create(new { error = new { message = "All profile keys are cooling down." } })
+            RouteMode = route.Mode,
+            Operation = route.Operation,
+            Target = route.Target,
+            SessionId = sendSession ? session!.SessionId : null,
+            Accept = input.Headers.Accept,
+            Body = route.Operation == HostOperation.Chat ? input.Body : null,
+            ContentLength = route.Operation == HostOperation.Chat ? input.ContentLength : null
         };
-        limited.Headers.RetryAfter = new RetryConditionHeaderValue(
-            TimeSpan.FromSeconds(Math.Clamp(Math.Ceiling(wait.TotalSeconds), 1, int.MaxValue)));
-        return limited;
     }
 
-    private async Task<HttpResponseMessage> SendOnceAsync(
-        HttpContext context,
-        HttpMethod method,
-        string endpoint,
-        SessionResolutionResult? session,
-        ProviderKey? key,
-        CancellationToken cancellationToken)
+    public Task ForwardAsync(HttpContext context, HostOperation operation, SessionResolutionResult? session,
+        RouteMode primaryRoute) => ForwardAsync(context, CaptureRoute(context, operation, primaryRoute), session);
+
+    internal async Task ForwardAsync(HttpContext context, RouteSnapshot route, SessionResolutionResult? session)
     {
-        ArgumentNullException.ThrowIfNull(context);
-
-        using var client =
-            _httpClientFactory.CreateClient(HttpClientName);
-
-        using var request = new HttpRequestMessage(
-            method,
-            endpoint);
-
-        var profile = context.Features.Get<AdapterProfile>();
-        if (profile is not null && key is not null)
-        {
-            request.RequestUri = new Uri(new Uri(profile.Settings.UpstreamBaseUrl), endpoint);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Secret);
-        }
-
-        if (session is not null && (profile is null || profile.Settings.Compatibility is ClientMode.Copilot or ClientMode.OpenCode ||
-            (profile.Settings.Compatibility == ClientMode.Auto && session.ResolutionMethod != SessionResolutionMethodEnum.Temporary)))
-        {
-            request.Headers.Add(
-                "x-opencode-session",
-                session.SessionId);
-        }
-
-        if (method == HttpMethod.Post)
-        {
-            request.Content = key is null
-                ? new StreamContent(context.Request.Body)
-                : new ReplayContent(context.Request);
-
-            request.Content.Headers.ContentType =
-                new MediaTypeHeaderValue("application/json")
-                {
-                    CharSet = "utf-8"
-                };
-
-            if (context.Request.ContentLength is long length)
-            {
-                request.Content.Headers.ContentLength = length;
-            }
-        }
-
-        foreach (var accept in context.Request.Headers.Accept)
-        {
-            if (!string.IsNullOrWhiteSpace(accept))
-            {
-                request.Headers.TryAddWithoutValidation(
-                    "Accept",
-                    accept);
-            }
-        }
-
-        return await client.SendAsync(
-            request,
-            HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken);
-    }
-
-    public async Task ForwardAsync(
-        HttpContext context,
-        HttpMethod method,
-        string endpoint,
-        SessionResolutionResult? session)
-    {
-        var attempt = new Attempt();
-        var profile = context.Features.Get<AdapterProfile>();
+        // Keep local diagnostics independent of the provider's base URL.
+        var endpoint = UpstreamTarget.RelativePath(route.Operation);
+        var attempt = new Attempt(route.Mode == RouteMode.Direct);
+        var profile = route.Profile;
         int? upstreamStatusCode = null;
 
         bool isStreaming = false;
@@ -215,13 +193,42 @@ public sealed class OpenCodeProxyService
 
         try
         {
-            using var response = await SendAsync(
-                context,
-                method,
-                endpoint,
-                session,
-                attempt,
-                token);
+            if (route.Transport == null)
+            {
+                upstreamStatusCode = StatusCodes.Status503ServiceUnavailable;
+                await WriteProxyErrorAsync(context, upstreamStatusCode.Value,
+                    route.Mode == RouteMode.AdapterHost ? "AdapterHost is unavailable." : "Invalid endpoint route.",
+                    "route_unavailable");
+                return;
+            }
+            var request = CreateRequest(context.Request, route, session);
+            var result = await SendAsync(request, profile, route.Transport, session?.Model, attempt, token);
+            if (result is null)
+            {
+                if (attempt.Cooldown is { } wait)
+                {
+                    upstreamStatusCode = StatusCodes.Status429TooManyRequests;
+                    await WriteProxyErrorAsync(context, upstreamStatusCode.Value,
+                        "All profile keys are cooling down.", "rate_limit_error", wait);
+                    return;
+                }
+                upstreamStatusCode = StatusCodes.Status503ServiceUnavailable;
+                await WriteProxyErrorAsync(context, upstreamStatusCode.Value,
+                    "Provider credentials are unavailable.", "provider_credentials_unavailable");
+                return;
+            }
+
+            using var response = result.Value.Response;
+            token.ThrowIfCancellationRequested();
+            if (result.Value.Source != ResponseSource.Provider)
+            {
+                var status = result.Value.Source == ResponseSource.Host ? (int)response.StatusCode : 0;
+                var (code, message, type) = UpstreamRouting.HostError(status);
+                upstreamStatusCode = code;
+                isTimedOut = code == StatusCodes.Status504GatewayTimeout;
+                await WriteProxyErrorAsync(context, code, message, type);
+                return;
+            }
 
             upstreamStatusCode = (int)response.StatusCode;
 
@@ -250,6 +257,12 @@ public sealed class OpenCodeProxyService
             {
                 context.Response.Headers.RetryAfter =
                     response.Headers.RetryAfter.ToString();
+            }
+            foreach (var header in response.Headers)
+            {
+                if (header.Key.StartsWith("x-ratelimit-", StringComparison.OrdinalIgnoreCase) &&
+                    HostProtocol.CanCopyResponseHeader(header.Key))
+                    context.Response.Headers[header.Key] = header.Value.ToArray();
             }
 
             if (isStreaming)
@@ -467,6 +480,12 @@ public sealed class OpenCodeProxyService
         {
             int? resultStatusCode = upstreamStatusCode;
 
+            // A client cancellation or a broken relay after a successful response is not
+            // evidence against the key. Preserve a confirmed provider error (e.g. 401).
+            if (upstreamStatusCode is not >= 400 &&
+                (isCancelled || (isStreamAborted && route.Mode == RouteMode.AdapterHost)))
+                attempt.CountAgainstKey = false;
+
             if (!isStreamAborted)
             {
                 if (isTimedOut)
@@ -491,7 +510,7 @@ public sealed class OpenCodeProxyService
                     isStreamAborted: isStreamAborted,
                     errorType: errorType);
 
-                attempt.Key?.Finish(snapshot.Outcome != RequestOutcome.Success, snapshot.InputTokens, snapshot.OutputTokens);
+                attempt.Finish(snapshot.Outcome != RequestOutcome.Success, snapshot.InputTokens, snapshot.OutputTokens);
                 _metricsCollector.CompleteRequest(
                     snapshot);
 
@@ -500,13 +519,13 @@ public sealed class OpenCodeProxyService
             }
             else
             {
-                attempt.Key?.Finish(resultStatusCode is null or >= 400 || isCancelled || isStreamAborted);
+                attempt.Finish(resultStatusCode is null or >= 400 || isCancelled || isStreamAborted);
                 diagnosticStopwatch?.Stop();
 
                 _logger.Request(
                     new RequestLogData
                     {
-                        Method = method.Method,
+                        Method = context.Request.Method,
 
                         Endpoint = $"{profile?.Path ?? "/v1"}/{endpoint}",
                         Route = route.Mode,
@@ -620,7 +639,8 @@ public sealed class OpenCodeProxyService
         HttpContext context,
         int statusCode,
         string message,
-        string errorType)
+        string errorType,
+        TimeSpan? retryAfter = null)
     {
         if (context.Response.HasStarted)
         {
@@ -637,6 +657,8 @@ public sealed class OpenCodeProxyService
         context.Response.Clear();
 
         context.Response.StatusCode = statusCode;
+        if (retryAfter.HasValue)
+            context.Response.Headers.RetryAfter = new RetryConditionHeaderValue(retryAfter.Value).ToString();
 
         try
         {

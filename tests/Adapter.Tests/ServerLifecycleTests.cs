@@ -1,12 +1,13 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Hosting;
 using OpenCodeGoAdapter.Credentials;
 using OpenCodeGoAdapter.Hosting;
 
 namespace Adapter.Tests;
 
-public sealed class ServerLifecycleTests : IDisposable
+public sealed partial class ServerLifecycleTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("AdapterLifecycle-");
     private readonly HttpClient _client = new(new HttpClientHandler { UseProxy = false })
@@ -120,6 +121,275 @@ public sealed class ServerLifecycleTests : IDisposable
         using (Listen(port)) { }
         busy.Stop();
         Assert.Equal(2, (await server.StartAsync()).Addresses.Length);
+    }
+
+    [Theory]
+    [InlineData(CredentialProtection.PlainText, false)]
+    [InlineData(CredentialProtection.WindowsDpapi, false)]
+    [InlineData(CredentialProtection.WindowsDpapi, true)]
+    public async Task LegacyPrimaryKeysSurviveHostRestartWithoutDirectFallback(
+        CredentialProtection protection, bool environment)
+    {
+        if (protection == CredentialProtection.WindowsDpapi && !OperatingSystem.IsWindows()) return;
+        var store = new CredentialStore(Paths);
+        store.Save(new CredentialSettings
+        {
+            SchemaVersion = 1, Protection = protection, AdapterKey = "saved-local", UpstreamApiKey = "saved-provider"
+        });
+        var original = File.ReadAllBytes(store.Location);
+        var port = FreePort();
+        var handler = new ProbeHandler(environment ? "env-provider" : "saved-provider");
+        await using var server = new AdapterServer(() => Builder(port), services =>
+        {
+            services.AddSingleton(new CredentialService(store, environment ? "env-local" : null,
+                environment ? "env-provider" : null));
+            services.AddHttpClient(DirectTransport.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        });
+        Assert.Equal(ServerState.Running, (await server.StartAsync()).State);
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", environment ? "env-local" : "saved-local");
+        var endpoint = Url(port) + "/v1";
+        using var direct = await _client.GetAsync(endpoint + "/models");
+        Assert.Equal(HttpStatusCode.OK, direct.StatusCode);
+        await server.Settings!.SetPrimaryRouteModeAsync(RouteMode.AdapterHost);
+        Assert.Equal(ServerState.Running, (await server.RestartAsync()).State);
+        var credentials = server.RunningServices!.GetRequiredService<CredentialService>();
+        Assert.True(credentials.Ready);
+        Assert.Equal(environment, credentials.UpstreamFromEnvironment);
+        Assert.Equal(environment ? "env-provider" : "saved-provider", credentials.UpstreamKey);
+        await AssertInjectedKeyRejectedAsync(endpoint);
+        using var models = await _client.GetAsync(endpoint + "/models");
+        using var chat = await _client.PostAsync(endpoint + "/chat/completions", new StringContent("{}"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, models.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, chat.StatusCode);
+        Assert.Equal(1, handler.Calls);
+        await server.Settings.SetPrimaryRouteModeAsync(RouteMode.Direct);
+        using var resumed = await _client.PostAsync(endpoint + "/chat/completions", new StringContent("{}"));
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal(2, handler.Calls);
+        Assert.Equal(original, File.ReadAllBytes(store.Location));
+    }
+
+    [Theory]
+    [InlineData(RouteMode.Direct)]
+    [InlineData(RouteMode.AdapterHost)]
+    public async Task MissingProviderKeyAllowsOnlyHostProbesAndLocalOperations(RouteMode route)
+    {
+        var store = new CredentialStore(Paths);
+        var credentials = new CredentialService(store, "local-only", null);
+        var port = FreePort();
+        var handler = new ProbeHandler("temporary-provider");
+        await using var server = new AdapterServer(() => Builder(port), services =>
+        {
+            services.AddSingleton(credentials);
+            services.AddHttpClient(DirectTransport.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        });
+        Assert.Equal(ServerState.SetupRequired, (await server.StartAsync()).State);
+        await server.Settings!.SetPrimaryRouteModeAsync(route);
+        Assert.Equal(ServerState.SetupRequired, (await server.StartAsync()).State);
+        using (Listen(port)) { }
+        using var status = HostProtocol.CreateStatusRequest();
+        Assert.Equal(HttpMethod.Get, status.Method);
+        Assert.Equal(HostProtocol.StatusPath, status.RequestUri!.OriginalString);
+        Assert.Empty(status.Headers);
+        Assert.Null(status.Content);
+        using var check = HostProtocol.CreateCheckRequest(HostOperation.Models, new("https://mock.invalid/v1/models"));
+        Assert.Single(check.Headers);
+        Assert.False(check.Headers.Contains(HostProtocol.KeyHeader));
+        credentials.Save(credentials.Saved with { UpstreamApiKey = "temporary-provider" });
+        Assert.Equal(ServerState.Running, (await server.StartAsync()).State);
+        credentials.Delete(); // local key is still supplied by the environment
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", "local-only");
+        await AssertInjectedKeyRejectedAsync(Url(port) + "/v1");
+        using var health = await _client.GetAsync(Url(port) + "/health");
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        using var models = await _client.GetAsync(Url(port) + "/v1/models");
+        using var chat = await _client.PostAsync(Url(port) + "/v1/chat/completions", new StringContent("{}"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, models.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, chat.StatusCode);
+        if (route == RouteMode.Direct)
+            Assert.Contains("provider_credentials_unavailable", await models.Content.ReadAsStringAsync());
+        Assert.Equal(0, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LegacyProfileModelsChatAndQuotaUseOnlyTheProfileRoute(bool dpapi)
+    {
+        if (dpapi && !OperatingSystem.IsWindows()) return;
+        var port = FreePort();
+        var manifest = Path.Combine(_root.FullName, "profiles.json");
+        var local = "ADAPTER_LOCAL_" + Guid.NewGuid().ToString("N");
+        var provider = "ADAPTER_PROVIDER_" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var pending = new Dictionary<string, string>();
+            if (!dpapi)
+            {
+                Environment.SetEnvironmentVariable(local, "profile-local");
+                Environment.SetEnvironmentVariable(provider, "profile-provider");
+            }
+            var settings = new ProfileSettings
+            {
+                Id = "go", Url = Url(port) + "/go/v1", UpstreamBaseUrl = "https://opencode.ai/zen/go/v1/",
+                LocalKeyEnv = dpapi ? ProfileStore.AddSecret(pending, "profile-local") : local,
+                KeyEnvs = [dpapi ? ProfileStore.AddSecret(pending, "profile-provider") : provider],
+                Quota = QuotaSource.Go
+            };
+            new ProfileStore(Paths).Save([settings], pending);
+            var legacy = JsonNode.Parse(File.ReadAllText(manifest))!["Profiles"]!.AsArray();
+            legacy[0]!.AsObject().Remove("RouteMode");
+            File.WriteAllText(manifest, legacy.ToJsonString());
+            var files = Directory.GetFiles(_root.FullName, "*.bin").ToDictionary(f => f, File.ReadAllBytes);
+            var handler = new ProbeHandler("profile-provider");
+            await using var server = new AdapterServer(() => Builder(port), services =>
+            {
+                services.AddSingleton(new CredentialService(new CredentialStore(Paths), "other-local", "other-provider"));
+                services.AddHttpClient(DirectTransport.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+            });
+            Assert.Equal(ServerState.Running, (await server.StartAsync()).State);
+            var manager = server.RunningServices!.GetRequiredService<ProfileManager>();
+            Assert.Equal(RouteMode.Direct, manager.Read().Single().Settings.RouteMode);
+            Assert.True(manager.SetRouteMode("go", RouteMode.AdapterHost).Succeeded);
+            Assert.Equal(ServerState.Running, (await server.RestartAsync()).State);
+            var live = server.RunningServices!.GetRequiredService<AdapterProfile[]>();
+            var profile = Assert.Single(live);
+            Assert.Equal(RouteMode.AdapterHost, profile.Settings.RouteMode);
+            Assert.Equal("profile-provider", Assert.Single(profile.Keys).Secret);
+            Assert.Equal(503, (await ProfileModels.LoadAsync(profile, default)).Result.HttpStatus);
+            _client.DefaultRequestHeaders.Authorization = new("Bearer", "profile-local");
+            using var chat = await _client.PostAsync(settings.Url + "/chat/completions", new StringContent("{}"));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, chat.StatusCode);
+            using var usage = await _client.GetAsync(settings.Url + "/keys/usage");
+            Assert.Equal(HttpStatusCode.OK, usage.StatusCode);
+            var checks = server.RunningServices!.GetRequiredService<IProviderChecks>();
+            await ProfileManager.RefreshQuotaAsync(profile, checks, default);
+            await ProfileManager.RefreshQuotaAsync(profile, checks, default, 0);
+            Assert.True(profile.Keys[0].Usage().Stale);
+            Assert.Equal(0, handler.Calls);
+            Assert.Equal(0, profile.Keys[0].Usage().Attempts);
+            manager = server.RunningServices!.GetRequiredService<ProfileManager>();
+            Assert.True(manager.SetRouteMode("go", RouteMode.Direct).Succeeded);
+            Assert.True((await ProfileModels.LoadAsync(live[0], default)).Result.Succeeded);
+            await ProfileManager.RefreshQuotaAsync(live[0], checks, default, 0);
+            Assert.Equal(2, handler.Calls);
+            Assert.Equal(1, handler.UsageCalls);
+            Assert.All(files, file => Assert.Equal(file.Value, File.ReadAllBytes(file.Key)));
+            if (!dpapi)
+            {
+                Environment.SetEnvironmentVariable(provider, null);
+                Assert.Equal(ServerState.Error, (await server.RestartAsync()).State);
+                Assert.Equal(2, handler.Calls);
+            }
+        }
+        finally
+        {
+            if (!dpapi)
+            {
+                Environment.SetEnvironmentVariable(local, null);
+                Environment.SetEnvironmentVariable(provider, null);
+            }
+        }
+    }
+
+    private async Task AssertInjectedKeyRejectedAsync(string endpoint)
+    {
+        // Keep ordinary requests free of control fields so their 503 still exercises route/key readiness.
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint + "/models");
+        request.Headers.Add(HostProtocol.KeyHeader, "not-a-local-credential");
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain("not-a-local-credential", await response.Content.ReadAsStringAsync());
+    }
+
+    private sealed class ProbeHandler(string expected) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        public int UsageCalls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            if (request.RequestUri!.AbsoluteUri == HostProtocol.GoUsageUrl) UsageCalls++;
+            Assert.Equal("Bearer " + expected, request.Headers.Authorization?.ToString());
+            Assert.DoesNotContain(request.Headers, header => HostProtocol.IsReserved(header.Key));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent("""{"data":[]}""", Encoding.UTF8, "application/json") });
+        }
+    }
+
+    [Fact]
+    public async Task PrimaryRouteBlocksHostBeforeSendingAndCanBeChangedLive()
+    {
+        var port = FreePort();
+        var handler = new PausedHandler();
+        handler.Resume.SetResult();
+        await using var server = new AdapterServer(() => Builder(port), services =>
+        {
+            services.AddSingleton(new CredentialService(new CredentialStore(Paths), "local-test", "upstream-test"));
+            services.AddHttpClient(OpenCodeProxyService.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        });
+        Assert.Equal(ServerState.Running, (await server.StartAsync()).State);
+        var settings = server.Settings!;
+        await settings.SetPrimaryRouteModeAsync(RouteMode.AdapterHost);
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", "local-test");
+        var endpoint = Url(port) + "/v1";
+        using var models = await _client.GetAsync(endpoint + "/models");
+        using var chat = await _client.PostAsync(endpoint + "/chat/completions", new StringContent("{}"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, models.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, chat.StatusCode);
+        Assert.Empty(handler.Keys);
+        Assert.Equal(0, server.Metrics!.ActiveRequestCount);
+        Assert.Equal(1, server.Metrics.HistoryCount);
+        Assert.Equal(ServerState.Running, (await server.RestartAsync()).State);
+        using var after = await _client.GetAsync(endpoint + "/models");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, after.StatusCode);
+        Assert.Empty(handler.Keys);
+        await settings.SetPrimaryRouteModeAsync(RouteMode.Direct);
+        using var direct = await _client.GetAsync(endpoint + "/models");
+        Assert.Equal(HttpStatusCode.TooManyRequests, direct.StatusCode);
+        Assert.Single(handler.Keys);
+    }
+
+    [Fact]
+    public async Task SwitchingOneRouteDuring429KeepsTheOriginalRetryAndDoesNotChangeItsNeighbour()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var port = FreePort();
+        SaveProfiles(port);
+        var first = AdapterProfiles.Load(Paths).Single().Settings;
+        var second = first with { Id = "p1", Url = Url(port) + "/other/v1" };
+        new ProfileStore(Paths).Save([first, second], []);
+        var handler = new PausedHandler();
+        await using var server = new AdapterServer(() => Builder(port), services =>
+            services.AddHttpClient(OpenCodeProxyService.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler));
+        Assert.Equal(ServerState.Running, (await server.StartAsync()).State);
+        var manager = server.RunningServices!.GetRequiredService<ProfileManager>();
+        var settings = server.Settings!;
+        await settings.SaveSharedAsync(settings.Shared with { PrimaryRouteMode = RouteMode.AdapterHost });
+        _client.DefaultRequestHeaders.Authorization = new("Bearer", "local-test");
+        var request = _client.GetAsync(first.Url + "/models");
+        try
+        {
+            await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(manager.SetRouteMode(first.Id, RouteMode.AdapterHost).Succeeded);
+            using var blocked = await _client.GetAsync(first.Url + "/models");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, blocked.StatusCode);
+            using var usage = await _client.GetAsync(first.Url + "/keys/usage");
+            Assert.Equal(HttpStatusCode.OK, usage.StatusCode);
+            Assert.Single(handler.Keys);
+        }
+        finally { handler.Resume.TrySetResult(); }
+        using var completed = await request;
+        Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+        Assert.Equal(["one", "two"], handler.Keys);
+        using var sibling = await _client.GetAsync(second.Url + "/models");
+        Assert.Equal(HttpStatusCode.OK, sibling.StatusCode);
+        Assert.Equal(["one", "two", "one"], handler.Keys);
+        Assert.True(manager.SetRouteMode(first.Id, RouteMode.Direct).Succeeded);
+        using var resumed = await _client.GetAsync(first.Url + "/models");
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal(["one", "two", "one", "two"], handler.Keys);
     }
 
     [Fact]

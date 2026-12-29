@@ -17,7 +17,7 @@ public sealed class StageZeroTests : TestApp
         {
             provider.Run(async context =>
             {
-                calls.Enqueue($"{name} {context.Request.Path} {context.Request.Headers.Authorization}");
+                calls.Enqueue($"{name} {context.Request.Path}{context.Request.QueryString} {context.Request.Headers.Authorization}");
                 await context.Response.WriteAsJsonAsync(new { provider = name });
             });
         }
@@ -33,7 +33,7 @@ public sealed class StageZeroTests : TestApp
             var settings = new ProfileSettings
             {
                 Url = $"{origin}/{name}/v1", LocalKeyEnv = "LOCAL", KeyEnvs = ["PROVIDER"],
-                UpstreamBaseUrl = provider.Urls.Single() + "/api/"
+                UpstreamBaseUrl = provider.Urls.Single() + $"/api/{name}/v1/"
             };
             return new(settings, $"local-{name}", [new ProviderKey($"provider-{name}")]);
         }
@@ -61,16 +61,16 @@ public sealed class StageZeroTests : TestApp
         foreach (var name in new[] { "alpha", "beta", "alpha" })
         {
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", $"local-{name}");
-            using var response = await client.GetAsync($"/{name}/v1/models");
+            using var response = await client.GetAsync($"/{name}/v1/models?target=ignored");
             response.EnsureSuccessStatusCode();
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             Assert.Equal(name, body.RootElement.GetProperty("provider").GetString());
         }
         Assert.Equal(new[]
         {
-            "alpha /api/models Bearer provider-alpha",
-            "beta /api/models Bearer provider-beta",
-            "alpha /api/models Bearer provider-alpha"
+            "alpha /api/alpha/v1/models Bearer provider-alpha",
+            "beta /api/beta/v1/models Bearer provider-beta",
+            "alpha /api/alpha/v1/models Bearer provider-alpha"
         }, calls.ToArray());
     }
 

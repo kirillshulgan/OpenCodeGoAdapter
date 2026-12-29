@@ -35,6 +35,8 @@ public sealed class ProfileStore(ApplicationPaths paths)
 
     public AdapterProfile[] Save(ProfileSettings[] settings, Dictionary<string, string> pending)
     {
+        if (settings.Any(s => s is null || s.RouteMode is not (RouteMode.Direct or RouteMode.AdapterHost)))
+            throw new InvalidDataException("Invalid profile route.");
         var next = AdapterProfiles.Create(settings,
             id => pending.TryGetValue(id, out var value) ? value : Lookup(id));
         var old = AdapterProfiles.Load(paths);
@@ -59,7 +61,8 @@ public sealed class ProfileStore(ApplicationPaths paths)
                 }
                 finally { CryptographicOperations.ZeroMemory(plain); }
             }
-            File.WriteAllText(temporary, JsonSerializer.Serialize(settings, AdapterProfiles.Json));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(new { SchemaVersion = 2, Profiles = settings },
+                AdapterProfiles.Json));
             File.Move(temporary, Manifest, true);
         }
         catch

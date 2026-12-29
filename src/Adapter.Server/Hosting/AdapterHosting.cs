@@ -8,7 +8,6 @@ using OpenCodeGoAdapter.Metrics;
 using OpenCodeGoAdapter.Proxy;
 using OpenCodeGoAdapter.Sessions;
 using System.Net;
-using System.Net.Http.Headers;
 
 namespace OpenCodeGoAdapter.Hosting;
 
@@ -31,6 +30,7 @@ public static class AdapterHosting
 
         services.AddSingleton(paths);
         services.AddSingleton<ProfileStore>();
+        services.AddSingleton<HostConnectionStore>();
         services.AddSingleton<ProfileManager>();
         services.AddSingleton(credentials);
         services.TryAddSingleton<LocalizationService>();
@@ -65,14 +65,35 @@ public static class AdapterHosting
                 "ListenUrl must be a valid HTTP loopback URL.")
             .Validate(o => OpenCodeAdapterOptions.IsValidUpstreamUrl(o.UpstreamBaseUrl),
                 "UpstreamBaseUrl must be a valid HTTPS URL ending with '/'.")
-            .Validate(o => CredentialService.IsValid(o.AdapterKey) && CredentialService.IsValid(o.UpstreamApiKey),
+            .Validate(o => CredentialService.IsValidPair(o.AdapterKey, o.UpstreamApiKey),
                 "Invalid adapter or upstream key.")
             .ValidateOnStart();
 
         services.AddSingleton<SessionResolver>();
+        services.AddSingleton<IUpstreamTransport, DirectTransport>();
+        services.AddSingleton<IProviderChecks, ProviderChecks>();
         services.AddSingleton<OpenCodeProxyService>();
+        services.AddSingleton<HostConnectionService>();
         services.AddSingleton<RouteOverview>();
-        AddProviderClient(services, profiles);
+        services.AddHttpClient(HostConnectionService.HttpClientName, client =>
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(AdapterVersion.UserAgent);
+        })
+        .RemoveAllLoggers()
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ActivityHeadersPropagator = null,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            MaxResponseDrainSize = 0,
+            // Do not replay a request on a stale pooled connection.
+            PooledConnectionLifetime = TimeSpan.Zero
+        });
+        AddProviderClient(services);
     }
 
     public static void MapAdapter(this WebApplication app)
@@ -105,15 +126,13 @@ public static class AdapterHosting
         });
     }
 
-    private static void AddProviderClient(IServiceCollection services, AdapterProfile[] profiles)
+    private static void AddProviderClient(IServiceCollection services)
     {
-        services.AddHttpClient(OpenCodeProxyService.HttpClientName, (sp, client) =>
+        services.AddHttpClient(DirectTransport.HttpClientName, (sp, client) =>
         {
             var options = sp.GetRequiredService<IOptions<OpenCodeAdapterOptions>>().Value;
             client.BaseAddress = new Uri(options.UpstreamBaseUrl);
             client.Timeout = Timeout.InfiniteTimeSpan;
-            if (profiles.Length == 0)
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.UpstreamApiKey);
             client.DefaultRequestHeaders.UserAgent.ParseAdd(AdapterVersion.UserAgent);
         })
         .RemoveAllLoggers()

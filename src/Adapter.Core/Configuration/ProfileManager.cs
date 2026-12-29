@@ -1,4 +1,5 @@
 using OpenCodeGoAdapter.Credentials;
+using OpenCodeGoAdapter.Proxy;
 
 namespace OpenCodeGoAdapter.Configuration;
 
@@ -48,19 +49,20 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
             }, OperationStatus.RestartRequired, OperationStatus.InvalidProfile);
     }
 
-    public OperationResult Import(CredentialService credentials, OpenCodeAdapterOptions legacy) =>
+    public OperationResult Import(CredentialService credentials, OpenCodeAdapterOptions legacy, RouteMode primaryRoute) =>
         ChangeProfiles((all, pending) =>
         {
-            if (all.Count != 0 || !credentials.Ready) throw new InvalidDataException();
+            if (all.Count != 0 || !credentials.TryGetPair(out var local, out var upstream))
+                throw new InvalidDataException();
             all.Add(new ProfileSettings
             {
-                Id = "legacy", Name = "OpenCode Go", Url = legacy.ApiBaseUrl,
+                Id = "legacy", Name = "OpenCode Go", Url = legacy.ApiBaseUrl, RouteMode = primaryRoute,
                 UpstreamBaseUrl = legacy.UpstreamBaseUrl, Compatibility = ClientMode.Copilot,
                 RequestTimeoutMinutes = legacy.RequestTimeoutMinutes,
                 LocalKeyEnv = credentials.LocalFromEnvironment ? "OpenCodeAdapter__AdapterKey" :
-                    ProfileStore.AddSecret(pending, credentials.LocalKey),
+                    ProfileStore.AddSecret(pending, local),
                 KeyEnvs = [credentials.UpstreamFromEnvironment ? "OpenCodeAdapter__UpstreamApiKey" :
-                    ProfileStore.AddSecret(pending, credentials.UpstreamKey)]
+                    ProfileStore.AddSecret(pending, upstream)]
             });
         });
 
@@ -198,12 +200,18 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
             }, OperationStatus.Saved, OperationStatus.InvalidProfile);
     }
 
-    public static async Task RefreshQuotaAsync(AdapterProfile profile, HttpClient client, CancellationToken token)
+    public static async Task RefreshQuotaAsync(AdapterProfile profile, IProviderChecks checks,
+        CancellationToken token, int? slot = null)
     {
         var settings = profile.Settings;
-        if (!settings.Enabled || settings.Quota != QuotaSource.Go) return;
-        client.MaxResponseContentBufferSize = 65536;
-        await Task.WhenAll(profile.Keys.Where((_, i) => !settings.DisabledKeys.Contains(settings.KeyEnvs[i]))
-            .Select(key => key.RefreshGoAsync(client, token)));
+        if (!settings.Enabled || settings.Quota != QuotaSource.Go ||
+            settings.RouteMode is not (RouteMode.Direct or RouteMode.AdapterHost)) return;
+        var keys = profile.Keys.Where((key, i) => (slot == null || slot == i) &&
+            !settings.DisabledKeys.Contains(settings.KeyEnvs[i]) &&
+            CredentialService.IsValidPair(profile.LocalKey, key.Secret)).ToArray();
+        if (keys.Length == 0) return;
+        token.ThrowIfCancellationRequested();
+        var read = checks.Capture(settings.RouteMode, HostOperation.GoUsage);
+        await Task.WhenAll(keys.Select(key => key.RefreshGoAsync(read, token)));
     }
 }
