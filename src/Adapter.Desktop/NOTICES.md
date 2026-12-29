@@ -1,4 +1,4 @@
-# Additional notices for the Desktop preview
+# Additional notices for AdapterDesktop
 
 These components use the MIT license reproduced in the combined LICENSE.txt.
 

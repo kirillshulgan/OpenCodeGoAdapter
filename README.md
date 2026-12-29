@@ -6,7 +6,7 @@
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0969DA)](docs/UserGuide/Запуск.md)
 [![Лицензия MIT](https://img.shields.io/badge/license-MIT-475569)](LICENSE.md)
 
-**В разработке · [0.0.3, этапы 0–8 проверены локально](docs/Releases/0.0.3/Состояние.md).** В исходниках общий сервер можно запустить через [AdapterCLI.exe](docs/Releases/0.0.3/Этап%205.md) или [AdapterDesktop.exe](docs/UserGuide/Desktop.md). Desktop можно скрыть кнопкой «В трей» или [настроить закрытие и сворачивание](docs/UserGuide/Desktop.md#поведение-окна) по Ctrl+4. Для перехода в CLI выберите «Выход» в меню значка. Перед первым запуском сохраните копию каталога данных для [отката настроек](docs/Releases/0.0.3/Этап%202.md).
+**В разработке · [0.0.3, этап 9](docs/Releases/0.0.3/Состояние.md).** [Локальная сборка](docs/Releases/0.0.3/Этап%209.md) содержит оба интерфейса в одном ZIP: [AdapterCLI.exe](docs/Releases/0.0.3/Этап%205.md) и [AdapterDesktop.exe](docs/UserGuide/Desktop.md). Desktop можно скрыть кнопкой «В трей» или [настроить закрытие и сворачивание](docs/UserGuide/Desktop.md#поведение-окна) по Ctrl+4. Для перехода в CLI выберите «Выход» в меню значка. Перед первым запуском сохраните копию каталога данных для [отката настроек](docs/Releases/0.0.3/Этап%202.md).
 
 Подключите **Visual Studio 2026** к **OpenCode Go** через локальный API Chat Completions. Адаптер передаёт потоковые ответы и вызовы инструментов, а в терминале показывает сессии, расход токенов, время до первого фрагмента и ошибки.
 

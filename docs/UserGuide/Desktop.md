@@ -4,7 +4,7 @@
 
 ## Запуск в Windows x64
 
-Для предварительной сборки нужны ASP.NET Core Runtime 10 и Windows Desktop Runtime 10. Распакуйте проверочный ZIP этапа 6, откройте папку `preview` и запустите `AdapterDesktop.exe`. Обычная публикация через `Publish-Release.ps1` пока содержит только CLI.
+Для Desktop нужны ASP.NET Core Runtime 10 и Windows Desktop Runtime 10 x64. Распакуйте [локальный ZIP](../Releases/0.0.3/Этап%209.md) и запустите `AdapterDesktop.exe` из папки `OpenCodeGoAdapter-<версия>-win-x64`. Второй EXE для этого не нужен. Сохраните рядом общий `LICENSE.txt`.
 
 Из исходников с .NET SDK 10 можно запустить отдельный экземпляр для проверки в новом каталоге данных.
 

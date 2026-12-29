@@ -14,9 +14,9 @@ dotnet run --project tests/DesktopChecks -c Release
 
 ## Публикация Windows x64
 
-При подготовке 0.0.3 проверяйте рабочий CLI и предварительную сборку Desktop командой `./tests/Test-Stage1.ps1`. Для этого нужны Windows x64, ASP.NET Core Runtime 10 и Windows Desktop Runtime 10. Проверочный ZIP создаётся в отдельном каталоге `artifacts/stage1/`. Переход между опубликованными EXE проверяйте на рабочем столе Windows через `./tests/Test-Stage4.ps1 -PreviewDirectory` с путём из [протокола этапа 6](docs/Releases/0.0.3/Этап%206.md).
+Для проверки обоих EXE нужны Windows x64, ASP.NET Core Runtime 10 и Windows Desktop Runtime 10. В PowerShell 7.2 или новее выполните [команды упаковки и проверки](docs/Releases/0.0.3/Этап%209.md). Скрипт `./Publish-Release.ps1` помещает ZIP с двумя EXE и общей лицензией и файл SHA-256 в `artifacts/<версия>/single-file`. Последняя строка вывода содержит путь к распакованной сборке для `./tests/Test-Stage4.ps1 -PreviewDirectory`.
 
-Из корня в PowerShell 7 запустите `.\Publish-Release.ps1`. Готовые ZIP и SHA-256 находятся в `artifacts/<версия>/single-file`. Для 0.0.2 выполните `.\.github\scripts\Test-Package.ps1 -Version 0.0.2`. Проверка запускает AdapterCLI.exe из архива в прежнем режиме и с тремя профилями. После этого в PowerShell 7.2 или новее запустите `./tests/Test-Stage4.ps1` и `./tests/Test-Stage5.ps1`. [Проверка терминала и совместимости](docs/Releases/0.0.3/Этап%205.md).
+Отдельный скрипт `./tests/Test-Stage1.ps1` создаёт проверочный архив в `artifacts/stage1/`, не заменяя основной ZIP. Он проверяет зависимости, тип каждого EXE, самостоятельный запуск и распаковку нативных библиотек. См. также [проверку терминала и совместимости](docs/Releases/0.0.3/Этап%205.md).
 
 ## Перед отправкой изменений
 

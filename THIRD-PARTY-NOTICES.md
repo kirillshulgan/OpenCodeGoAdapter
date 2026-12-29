@@ -1,6 +1,6 @@
-# Third-party notices for OpenCode Go Adapter 0.0.1
+# Third-party notices for OpenCode Go Adapter
 
-The framework-dependent distribution includes the following MIT-licensed packages.
+The CLI and shared components use the following MIT-licensed packages. The combined distribution also includes separate Desktop notices.
 
 - [Spectre.Console 0.57.2](https://www.nuget.org/packages/Spectre.Console/0.57.2) and [Spectre.Console.Ansi 0.57.2](https://www.nuget.org/packages/Spectre.Console.Ansi/0.57.2)
   Copyright (c) Patrik Svensson, Phil Scott, Nils Andresen, Cédric Luthi

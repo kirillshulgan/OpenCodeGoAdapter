@@ -12,6 +12,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(AdapterDesktopLockFile)' != ''">$(AdapterDesktopLockFile)</NuGetLockFilePath>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="DesktopChecks" />

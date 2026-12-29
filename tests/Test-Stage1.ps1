@@ -11,10 +11,7 @@ try {
     $stage = New-Item -ItemType Directory -Path "$root/preview"
     $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
     $files = @('AdapterCLI.exe', 'AdapterDesktop.exe', 'LICENSE.txt')
-    $notices = [Collections.Generic.List[string]]::new()
-    foreach ($source in 'LICENSE.md', 'THIRD-PARTY-NOTICES.md', 'src/Adapter.Desktop/NOTICES.md') {
-        $notices.Add((Get-Content -LiteralPath $source -Raw))
-    }
+    $graphs = @()
     foreach ($id in 'CLI', 'Desktop') {
         $project = "src/Adapter.$id"
         $out = Join-Path $root $id
@@ -44,23 +41,9 @@ try {
             ($assets.project.frameworks.Values.frameworkReferences.Keys -match $forbidden)) {
             throw "Unexpected UI dependency for $id"
         }
-        foreach ($package in $assets.libraries.Values) {
-            if ($package.type -ne 'package' -or $package.path -like 'microsoft.net.illink.tasks/*') { continue }
-            foreach ($file in ($package.files -match '^(LICENSE|COPYING|ThirdPartyNotices|THIRD-PARTY-NOTICES)\.(txt|md)$')) {
-                $path = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ "$($package.path)/$file" } |
-                    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-                if (!$path) { throw "Missing $file in $($package.path)" }
-                $notices.Add("$($package.path) / $file")
-                $notices.Add((Get-Content -LiteralPath $path -Raw))
-            }
-        }
+        $graphs += $assets
     }
-    $license = $notices -join [Environment]::NewLine
-    foreach ($notice in 'wpf-ui/', 'communitytoolkit.mvvm/', 'skiasharp.nativeassets.win32/',
-             'harfbuzzsharp.nativeassets.win32/', 'opentk.redist.glfw/', 'LiveChartsCore', 'GLWpfControl') {
-        if (!$license.Contains($notice)) { throw "Missing notice: $notice" }
-    }
-    $license | Set-Content "$stage/LICENSE.txt" -Encoding utf8
+    & "$PWD/build/Write-PackageLicense.ps1" -Graphs $graphs -Destination "$stage/LICENSE.txt"
     $zip = "$root/Stage1-preview-win-x64.zip"
     Compress-Archive -LiteralPath $stage.FullName -DestinationPath $zip
     Expand-Archive -LiteralPath $zip -DestinationPath "$root/verify"
