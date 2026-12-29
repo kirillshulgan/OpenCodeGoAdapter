@@ -81,6 +81,10 @@ jobs:
         timeout-minutes: 3
         run: dotnet run --project tests/DesktopChecks -c Release
 
+      - name: Adapter and Host over TLS with a local test provider
+        timeout-minutes: 3
+        run: dotnet run --project tests/HostEndToEnd -c Release
+
       - name: Package CLI and Desktop for Windows x64
         shell: pwsh
         run: ./Publish-Release.ps1
