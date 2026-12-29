@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-// Used only in the isolated console created by Test-Stage5.ps1.
+// Used only in the private test consoles of Test-Stage5.ps1 and HandoffChecks.
 public static class ConsoleProbe
 {
     [StructLayout(LayoutKind.Explicit, Size = 20)]

@@ -71,6 +71,7 @@ public static class AdapterHosting
 
         services.AddSingleton<SessionResolver>();
         services.AddSingleton<OpenCodeProxyService>();
+        services.AddSingleton<RouteOverview>();
         AddProviderClient(services, profiles);
     }
 

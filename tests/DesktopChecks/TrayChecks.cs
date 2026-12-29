@@ -83,11 +83,16 @@ internal sealed partial class Checks
         private bool _registered;
         private int _adds, _deletes;
         private Item _choice;
+        private string _firstRoute = "";
         private readonly Dictionary<Item, (string Text, bool Enabled)> _entries = [];
 
         // Inspect the real Win32 menu; replace only the blocking user selection.
         private Item Track(nint menu, int x, int y, nint hwnd)
         {
+            var route = new StringBuilder(128);
+            GetMenuStringW(menu, TrayIcon.FirstRouteId, route, route.Capacity, 0);
+            _firstRoute = route.ToString();
+            Check(_firstRoute == "" || (GetMenuState(menu, TrayIcon.FirstRouteId, 0) & 3) != 0, "Clickable route");
             foreach (var item in Enum.GetValues<Item>().Where(i => i != Item.None))
             {
                 var text = new StringBuilder(128);
@@ -102,7 +107,8 @@ internal sealed partial class Checks
             _entries.Clear();
             _choice = choice;
             SelectIcon(0x7B); // WM_CONTEXTMENU
-            Check(_entries.Count == 7 && _entries.Values.All(e => e.Text.Length > 0), "Missing tray menu entries");
+            Check(_entries.Count == 9 && _entries.Values.All(e => e.Text.Length > 0) &&
+                !_entries[Item.Routes].Enabled && !_entries[Item.Host].Enabled, "Missing tray menu entries");
         }
 
         private void CheckState(string status, bool canStart, bool canStop)
@@ -151,8 +157,19 @@ internal sealed partial class Checks
             window.EnableTray(Notify);
             Check(_adds == 1 && window.TrayButton.Content.Equals("В трей"), "Duplicate tray or RU text");
             CheckState("Сервер: Работает", false, true);
+            Check(_entries[Item.Routes].Text == "Напрямую: 1 · Через Host: 0" &&
+                _entries[Item.Host].Text.StartsWith("AdapterHost: получен ответ") &&
+                _firstRoute.EndsWith("/v1  ·  Напрямую"), "RU routes");
             Check(_entries[Item.Start].Text == "Запустить сервер" && _entries[Item.Stop].Text == "Остановить сервер" &&
                 _entries[Item.Restart].Text == "Перезапустить сервер", "RU server actions");
+        }
+
+        internal void CheckRemoteFailure()
+        {
+            CheckState("Сервер: Работает", false, true);
+            Check(_entries[Item.Routes].Text == "Напрямую: 0 · Через Host: 1" &&
+                _firstRoute.EndsWith("/v1  ·  Через AdapterHost") &&
+                _entries[Item.Host].Text.Contains("устройство не авторизовано"), "Stale hidden tray status");
         }
 
         internal async Task StartHiddenAsync()
@@ -160,6 +177,15 @@ internal sealed partial class Checks
             _available = true;
             await window.StartAsync(true, Notify, Track);
             Check(_registered && !window.IsVisible && _adds == 1, "Expected one hidden startup owner");
+        }
+
+        internal void CheckStartupRoutes(string status, string label)
+        {
+            Check(_registered && !window.IsVisible && _adds == 1, "Autostart unexpectedly opened a window");
+            CheckState("Сервер: Работает", false, true);
+            Check(_entries[Item.Routes].Text == "Напрямую: 1 · Через Host: 1" &&
+                _firstRoute.EndsWith("/remote/v1  ·  " + label) &&
+                _entries[Item.Host].Text.StartsWith("AdapterHost: " + status), "Stale startup routes: " + status);
         }
 
         internal void ChooseWhileHidden(Item item)
@@ -297,6 +323,8 @@ internal sealed partial class Checks
 
             Click(window.TrayButton);
             CheckState("Server: Running", false, true);
+            Check(_firstRoute.EndsWith("/v1  ·  Direct") && _entries[Item.Host].Text.StartsWith("AdapterHost: "),
+                "EN route");
             Check(_entries[Item.Start].Text == "Start server" && _entries[Item.Stop].Text == "Stop server" &&
                 _entries[Item.Restart].Text == "Restart server", "EN server actions");
             var previous = model.ControlCommand.ExecutionTask;
@@ -318,6 +346,8 @@ internal sealed partial class Checks
             Check(checkedBusy, "Did not check active operation");
             Check(!model.Running && !window.IsVisible && model.NoAddresses, "Stop must keep Desktop hidden");
             CheckState("Server: Stopped", true, false);
+            Check(_firstRoute == "" && _entries[Item.Routes].Text == "No active routes" &&
+                _entries[Item.Host].Text == "AdapterHost: no data", "Stale routes after stop");
             using (var contender = new ApplicationInstance(() => paths))
                 Check(contender.ExitCode == ApplicationInstance.AlreadyRunning, "Stop released the data directory");
             port.Start();

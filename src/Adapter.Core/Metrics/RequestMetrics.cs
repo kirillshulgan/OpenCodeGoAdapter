@@ -32,6 +32,8 @@ public sealed record RequestMetricsSnapshot
     public required string SessionId { get; init; }
     public string? Profile { get; init; }
     public string? ApiPath { get; init; }
+    // Selected before the first body read. Missing data does not imply a direct send.
+    public RouteMode? Route { get; init; }
 
     public required SessionResolutionMethodEnum ResolutionMethod
     {
@@ -122,6 +124,7 @@ public sealed record RequestMetricsSnapshot
             Method = "POST",
 
             Endpoint = (ApiPath ?? "/v1") + "/chat/completions",
+            Route = Route,
 
             StatusCode = StatusCode,
 
@@ -168,6 +171,7 @@ public sealed class RequestMetrics
     private readonly SessionResolutionResult _session;
 
     private readonly MetricsOptions _options;
+    private readonly RouteMode? _route;
 
     // Very short delivery bursts mostly measure buffering and scheduling jitter.
     private const double MinimumSpeedWindowSeconds = 0.1;
@@ -180,7 +184,8 @@ public sealed class RequestMetrics
 
     public RequestMetrics(
         SessionResolutionResult session,
-        MetricsOptions options)
+        MetricsOptions options,
+        RouteMode? route = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(options);
@@ -188,6 +193,7 @@ public sealed class RequestMetrics
         _session = session;
 
         _options = options;
+        _route = route;
 
         RequestId = Guid.NewGuid();
 
@@ -407,6 +413,7 @@ public sealed class RequestMetrics
             SessionId = _session.SessionId,
             Profile = _session.Profile,
             ApiPath = _session.ApiPath,
+            Route = _route,
 
             ResolutionMethod =
                 _session.ResolutionMethod,

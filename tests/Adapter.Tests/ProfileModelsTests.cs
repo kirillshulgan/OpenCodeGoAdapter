@@ -20,7 +20,7 @@ public sealed class ProfileModelsTests : TestApp
         var profile = await ListenAsync(ctx => ctx.Response.WriteAsJsonAsync(new
         {
             data = new[] { "a/b:1", "a/b:1", "", "bad\nline", "dummy-LOCAL", "prefix-dummy-UPSTREAM",
-                new string('x', 257), "second" }.Select(id => new { id, description = "private" })
+                new string('x', 257), new string('a', 64), "second" }.Select(id => new { id, description = "private" })
         }));
         var result = await ProfileModels.LoadAsync(profile, default);
         Assert.True(result.Result.Succeeded);

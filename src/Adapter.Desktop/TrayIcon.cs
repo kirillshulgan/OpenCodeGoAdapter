@@ -8,7 +8,7 @@ internal sealed class TrayIcon : IDisposable
 {
     internal enum Operation : uint { Add = 0, Modify = 1, Delete = 2, SetVersion = 4 }
     internal delegate bool Notify(Operation operation, ref IconData data);
-    internal enum Item { None, Open, Profiles, Status, Start, Stop, Restart, Exit }
+    internal enum Item { None, Open, Profiles, Status, Start, Stop, Restart, Exit, Routes, Host }
     internal delegate Item Track(nint menu, int x, int y, nint owner);
 
     private const int IconId = 1;
@@ -18,6 +18,7 @@ internal sealed class TrayIcon : IDisposable
     private const uint Message = 1, Icon = 2, Tip = 4, ShowTip = 0x80;
     private const uint ReturnCommand = 0x100, RightButton = 2, NoNotify = 0x80;
     private const uint Grayed = 1, Separator = 0x800;
+    internal const uint FirstRouteId = 100;
     private readonly MainWindow _window;
     private readonly DesktopViewModel _model;
     private readonly HwndSource _source;
@@ -104,9 +105,26 @@ internal sealed class TrayIcon : IDisposable
         if (menu == 0) return Item.None;
         bool Add(Item item) => AppendMenuW(menu, 0, (nuint)item, _model["Tray" + item]);
         bool Divider() => AppendMenuW(menu, Separator, 0, "");
+        uint routeRows = 0;
+        void InsertRoute(string text)
+        {
+            if (InsertMenuW(menu, (uint)Item.Host, Grayed, FirstRouteId + routeRows, text))
+                routeRows++;
+        }
         void Update(object? sender, EventArgs args)
         {
             ModifyMenuW(menu, (uint)Item.Status, Grayed, (nuint)Item.Status, $"{_model["Server"]}: {_model.Status}");
+            var routes = _model.ReadRoutes(4);
+            ModifyMenuW(menu, (uint)Item.Routes, Grayed, (nuint)Item.Routes, routes.Counts);
+            while (routeRows != 0) DeleteMenu(menu, FirstRouteId + --routeRows, 0);
+            foreach (var endpoint in routes.Endpoints)
+            {
+                var url = endpoint.Url.Length <= 56 ? endpoint.Url : endpoint.Url[..55] + "…";
+                InsertRoute($"{url}  ·  {endpoint.Label}");
+            }
+            if (routes.Total > routes.Endpoints.Count)
+                InsertRoute(_model.MoreRoutes(routes.Total - routes.Endpoints.Count));
+            ModifyMenuW(menu, (uint)Item.Host, Grayed, (nuint)Item.Host, routes.Host);
             EnableMenuItem(menu, (uint)Item.Profiles, _model.Busy ? Grayed : 0);
             foreach (var item in new[] { Item.Start, Item.Stop, Item.Restart })
                 EnableMenuItem(menu, (uint)item, _model.ControlCommand.CanExecute(item.ToString()) ? 0 : Grayed);
@@ -115,6 +133,8 @@ internal sealed class TrayIcon : IDisposable
         {
             if (!Add(Item.Open) || !Add(Item.Profiles) || !Divider() ||
                 !AppendMenuW(menu, Grayed, (nuint)Item.Status, "") ||
+                !AppendMenuW(menu, Grayed, (nuint)Item.Routes, "") ||
+                !AppendMenuW(menu, Grayed, (nuint)Item.Host, "") ||
                 !Add(Item.Start) || !Add(Item.Stop) || !Add(Item.Restart) ||
                 !Divider() || !Add(Item.Exit)) return Item.None;
             Update(null, EventArgs.Empty);
@@ -202,6 +222,9 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] private static extern bool DestroyMenu(nint menu);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool AppendMenuW(nint menu, uint flags, nuint id, string text);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool InsertMenuW(nint menu, uint before, uint flags, nuint id, string text);
+    [DllImport("user32.dll")] private static extern bool DeleteMenu(nint menu, uint item, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool ModifyMenuW(nint menu, uint position, uint flags, nuint id, string text);
     [DllImport("user32.dll")] private static extern int EnableMenuItem(nint menu, uint item, uint flags);

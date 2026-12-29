@@ -169,6 +169,7 @@ public sealed class SessionsScreen
             table.AddRow(
                 new Text(r.StartedAt.ToLocalTime().ToString(_settings.Current.TimestampFormat)),
                 new Text(r.Initiator ?? "—"),
+                new Text(r.Route is { } route ? _localization["Route.Short." + route] : "—"),
                 new Text($"{r.Outcome} {r.StatusCode}"),
                 new Text($"{Number(r.InputTokens)}/{Number(r.OutputTokens)}"),
                 new Text(Number(r.DurationSeconds)),

@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Credentials;
+using OpenCodeGoAdapter.Hosting;
 using OpenCodeGoAdapter.Configuration.Enum;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Logging;
@@ -38,6 +40,7 @@ static async Task Run(string root)
     {
         o.AdapterKey = "local-marker";
         o.UpstreamApiKey = "remote-marker";
+        o.UpstreamBaseUrl = "https://mock.invalid/";
     });
     services.AddSingleton<LocalizationService>();
     services.AddSingleton<ConsoleSettingsService>();
@@ -46,9 +49,13 @@ static async Task Run(string root)
     services.AddSingleton<RequestLogFormatter>();
     services.AddSingleton<MetricsCollector>();
     services.AddSingleton<SessionResolver>();
+    services.AddSingleton<IUpstreamTransport, DirectTransport>();
     services.AddSingleton<OpenCodeProxyService>();
     services.AddSingleton<ConsoleUiState>();
     services.AddSingleton<DashboardRenderer>();
+    services.AddSingleton(new HostConnectionStore(new ApplicationPaths(root)));
+    services.AddSingleton<HostConnectionService>();
+    services.AddSingleton<RouteOverview>();
     services.AddHttpClient(OpenCodeProxyService.HttpClientName, c => c.BaseAddress = new Uri("https://mock.invalid/"))
         .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new MockProvider());
 

@@ -138,7 +138,10 @@ public sealed class RequestLogFormatter
                     : Sanitize(request.Model, 80));
         }
 
-        // Маршрут запроса.
+        if (request.Route is { } route)
+            parts.Add(_localization["Route." + route]);
+
+        // Локальный путь запроса.
         if (diagnostics.ShowRequestPath)
         {
             parts.Add(

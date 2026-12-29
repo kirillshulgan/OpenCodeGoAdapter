@@ -1,6 +1,7 @@
 using System.Windows.Controls;
 using Adapter.Desktop;
 using OpenCodeGoAdapter.Hosting;
+using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Metrics;
 using OpenCodeGoAdapter.Sessions;
 
@@ -26,7 +27,8 @@ internal sealed partial class Checks
         };
         Guid Add(int index, string profile = "Example", string name = "demo-small", int code = 200)
         {
-            var item = metrics.BeginRequest(Sample(index, profile, name)).Complete(code) with
+            var item = metrics.BeginRequest(Sample(index, profile, name),
+                name == "demo-large" ? RouteMode.AdapterHost : RouteMode.Direct).Complete(code) with
             {
                 InputTokens = 0, OutputTokens = null, DurationSeconds = 1.25,
                 InteractionId = "hidden-marker", ErrorType = "hidden-marker"
@@ -50,6 +52,8 @@ internal sealed partial class Checks
         ui.Inspect.Command.Execute(ui.Inspect.CommandParameter);
         await WaitAsync(() => view.Requests && view.Rows.Count == 2, "Session requests");
         Check(view.Rows[0].Key == requestKey && view.Rows[1].Key == sessionKey, "Session order");
+        Check(view.Rows[0].Subtitle.Contains("Через AdapterHost") && view.Rows[1].Subtitle.Contains("Напрямую"),
+            "Different routes collapsed within the same session");
         ui.Requests.Command.Execute(ui.Requests.CommandParameter);
         await WaitAsync(() => view.Rows.Count == 5, "All requests");
         ui.ProfileFilter.Text = "eXa";
@@ -65,9 +69,13 @@ internal sealed partial class Checks
         Check(view.SelectedKey == requestKey && !view.CanInspect && view.Selected!.Fields.Any(f => f.Value == "0 / –"),
             "Request details or missing tokens");
         Check(view.Selected!.Fields.All(f => !f.Value.Contains("hidden-marker")), "Unsafe request detail");
+        Check(view.Selected.Fields.Contains(new HistoryField("Маршрут", "Через AdapterHost")), "RU request route");
+        await Task.Delay(160);
+        Capture(window.Layout, "request-route-ru", folder: "host-settings");
         await model.LanguageCommand.ExecuteAsync("en");
         await model.ThemeCommand.ExecuteAsync("Dark");
         await WaitAsync(() => view.Selected?.Fields.Any(f => f.Label == "Duration, s") == true, "Translate details");
+        Check(view.Selected!.Fields.Contains(new HistoryField("Route", "Via AdapterHost")), "EN request route");
         await Task.Delay(180);
         Capture(window.Layout, "requests-en", folder: "stage7");
         window.Width = 720;

@@ -6,7 +6,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using System.Net.Http;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Credentials;
 using OpenCodeGoAdapter.Localization;
@@ -20,9 +19,9 @@ public sealed record PrimaryEndpoint(string Url, string Upstream, RouteMode Rout
 
 /// <summary>Display data only. Secrets are read on demand and never kept in the list.</summary>
 public sealed record ProfileItem(string Identity, string Label, string Url, string Upstream, string Details,
-    bool Enabled, bool Pending, string ToggleText, bool PoolAvailable)
+    bool Enabled, bool Pending, string ToggleText, bool PoolAvailable, RouteMode Route)
 {
-    public bool ModelsAvailable => Enabled && PoolAvailable;
+    public bool ModelsAvailable => Enabled && PoolAvailable && Route is RouteMode.Direct or RouteMode.AdapterHost;
 }
 
 public sealed partial class DesktopViewModel
@@ -108,7 +107,7 @@ public sealed partial class DesktopViewModel
             var pending = running && ProfileManager.RestartPending(s, live);
             return new ProfileItem(s.Identity, s.Label, s.Url, s.UpstreamBaseUrl,
                 $"{Language["Route." + s.RouteMode]} · {s.Compatibility} · {s.Quota} · {this["ProfileKeys"]} {s.KeyEnvs.Length} · {s.Selection}",
-                s.Enabled, pending, this[s.Enabled ? "ProfileDisable" : "ProfileEnable"], running && !pending);
+                s.Enabled, pending, this[s.Enabled ? "ProfileDisable" : "ProfileEnable"], running && !pending, s.RouteMode);
         }).ToArray();
         if (!items.SequenceEqual(Profiles)) Profiles = items;
         RestartPending = running && !ProfilesUnreadable && ProfileManager.RestartPending(_saved, live);
@@ -165,15 +164,30 @@ public sealed partial class DesktopViewModel
         if (index < 0) return;
         // The modal window keeps the host alive. Pool writes replace the live array entry.
         ShowPool(new PoolViewModel(Language, Manager, () => Volatile.Read(ref live[index]),
-            services.GetRequiredService<IHttpClientFactory>()));
+            services.GetRequiredService<IProviderChecks>()));
         await LoadProfilesAsync();
     });
 
     [RelayCommand]
-    private Task OpenModelsAsync(string identity) => ExecuteAsync(() =>
+    private Task OpenModelsAsync(string? identity) => ExecuteAsync(() =>
     {
         if (ProfilesLoading || ProfilesUnreadable || !Running || _server.RunningServices is not { } services)
             return Task.CompletedTask;
+        if (identity == null && CanImport && NoProfiles && _server.Settings is { } settings)
+        {
+            var endpoint = ReadPrimary(services, settings);
+            if (endpoint.Route is not (RouteMode.Direct or RouteMode.AdapterHost))
+            {
+                ProfileError = Language["Route.Invalid"];
+                return Task.CompletedTask;
+            }
+            var primary = new ProfileItem("", this["Primary.Title"], endpoint.Url, endpoint.Upstream,
+                "", true, false, "", false, endpoint.Route);
+            ShowModels(new ModelsViewModel(Language, [primary], primary, (_, token) =>
+                ProfileModels.LoadPrimaryAsync(services.GetRequiredService<IOptions<OpenCodeAdapterOptions>>().Value,
+                    services.GetRequiredService<CredentialService>(), token)));
+            return Task.CompletedTask;
+        }
         var choices = Profiles.Where(p => p.ModelsAvailable).ToArray();
         var selected = choices.FirstOrDefault(p => p.Identity == identity);
         if (selected == null) return Task.CompletedTask;
@@ -216,7 +230,8 @@ public sealed partial class DesktopViewModel
         var credentials = services.GetRequiredService<CredentialService>();
         var legacy = services.GetRequiredService<IOptions<OpenCodeAdapterOptions>>().Value;
         var manager = Manager;
-        return await Task.Run(() => manager.Import(credentials, legacy));
+        var route = services.GetRequiredService<ConsoleSettingsService>().Current.PrimaryRouteMode;
+        return await Task.Run(() => manager.Import(credentials, legacy, route));
     });
 
     [RelayCommand]

@@ -121,7 +121,15 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     [ObservableProperty] private long failures;
     [ObservableProperty] private bool hasRequests;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NoAddresses))]
-    private IReadOnlyList<string> addresses = [];
+    private IReadOnlyList<EndpointRoute> addresses = [];
+    [ObservableProperty] private string hostStatus = "";
+    private RouteOverview? _overview;
+
+    internal RouteSummary ReadRoutes(int limit = 100) => Running && _overview != null
+        ? _overview.Capture(limit)
+        : new([], 0, _server.Language["Route.None"], "AdapterHost: " + _server.Language["Route.Host.Inactive"]);
+
+    internal string MoreRoutes(int count) => _server.Language.Format("Desktop.TrayMoreRoutes", count);
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NoQuota))]
     private IReadOnlyList<string> limits = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Recent)), NotifyPropertyChangedFor(nameof(NoEvents))]
@@ -186,12 +194,15 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         {
             _snapshot = state;
             Error = state.ErrorKey is null ? null : _server.Language.Format(state.ErrorKey, state.FailedAddress ?? "");
-            Addresses = state.Addresses.Take(100).ToArray();
             OnPropertyChanged(nameof(Status));
             OnPropertyChanged(nameof(Running));
             OnPropertyChanged(nameof(CanChangeLanguage));
             ControlCommand.NotifyCanExecuteChanged();
         }
+
+        var routes = ReadRoutes();
+        if (!routes.Endpoints.SequenceEqual(Addresses)) Addresses = routes.Endpoints;
+        HostStatus = routes.Host;
 
         if (_server.Metrics is { } metrics)
         {
@@ -268,6 +279,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     private Task ControlAsync(string action) => ExecuteAsync(async () =>
     {
         HostSettings.DetachHost();
+        _overview = null;
         var result = await Task.Run(() => action switch
         {
             "Stop" => _server.StopAsync(_closing.Token),
@@ -275,6 +287,8 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
             _ => _server.StartAsync(_closing.Token)
         });
         SetupCancelled = result.State == ServerState.SetupRequired;
+        if (result.State == ServerState.Running && _server.RunningServices is { } services)
+            _overview = await Task.Run(services.GetRequiredService<RouteOverview>);
         await LoadProfilesAsync();
         if (Page == (int)DesktopPage.Settings && !_closed) await HostSettings.LoadHostAsync();
     });

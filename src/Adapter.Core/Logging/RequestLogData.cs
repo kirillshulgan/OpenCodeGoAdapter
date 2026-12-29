@@ -6,6 +6,8 @@
 /// </summary>
 public sealed record RequestLogData
 {
+    public Configuration.RouteMode? Route { get; init; }
+
     /// <summary>
     /// Идентификатор сессии диалога.
     /// </summary>
@@ -121,7 +123,7 @@ public sealed record RequestLogData
     /// Запрос списка моделей.
     /// </summary>
     public bool IsModelRequest =>
-        Endpoint == "/v1/models";
+        Endpoint.EndsWith("/models", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Проверка состояния приложения.

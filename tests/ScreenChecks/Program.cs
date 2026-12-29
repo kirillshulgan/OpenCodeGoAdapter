@@ -1,6 +1,9 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCodeGoAdapter.Configuration;
+using OpenCodeGoAdapter.Credentials;
+using OpenCodeGoAdapter.Hosting;
+using OpenCodeGoAdapter.Proxy;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Metrics;
 using OpenCodeGoAdapter.Sessions;
@@ -25,6 +28,10 @@ builder.Services.AddSingleton<OpenCodeGoAdapter.Logging.AdapterLogger>();
 builder.Services.AddSingleton<OpenCodeGoAdapter.Logging.RequestLogFormatter>();
 builder.Services.AddSingleton<ConsoleUiState>();
 builder.Services.AddSingleton<DashboardRenderer>();
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton(new HostConnectionStore(new ApplicationPaths(temp.FullName)));
+builder.Services.AddSingleton<HostConnectionService>();
+builder.Services.AddSingleton<RouteOverview>();
 builder.Services.AddSingleton<SettingsScreen>();
 builder.Services.AddSingleton<StatisticsScreen>();
 builder.Services.AddSingleton<HelpScreen>();
@@ -61,7 +68,7 @@ void Add(string id, int status)
     {
         SessionId = id, ResolutionMethod = SessionResolutionMethodEnum.ConversationAnchor,
         Model = "model[1]\n" + new string('Я', 200), Initiator = "user"
-    });
+    }, status == 200 ? RouteMode.AdapterHost : RouteMode.Direct);
     Check(metrics.CompleteRequest(request.Complete(status)), "Complete");
 }
 
@@ -116,6 +123,9 @@ foreach (var locale in new[] { "ru", "en" })
                 ? dashboard.Render(metrics.GetStatistics(), false, width)
                 : renderer.Render(screen, metrics.GetStatistics(), false);
             var result = Frame(view, width);
+            if (screen == ScreenTypeEnum.Dashboard)
+                Check(result.Contains(language["Route.Direct"]) && result.Contains("127.0.0.1:39812/v1") &&
+                    result.Contains(language["Route.Host.Missing"]), result);
             Check(!string.IsNullOrWhiteSpace(result), $"Empty {screen} at width {width}");
             foreach (var line in result.Split('\n'))
             {
@@ -127,8 +137,24 @@ foreach (var locale in new[] { "ru", "en" })
             Check(!result.Contains(new string('Я', 25)), "Model length");
         }
     }
+    var options = host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions>>().Value;
+    AdapterProfile Route(string path, RouteMode mode) => new(new ProfileSettings
+    {
+        Url = $"http://127.0.0.1:39812/{path}/v1", RouteMode = mode, UpstreamBaseUrl = "https://mock.invalid/",
+        KeyEnvs = ["remote"], LocalKeyEnv = "local"
+    }, "fixture-local", []);
+    options.UseProfiles([Route("one", RouteMode.Direct), Route("two", RouteMode.AdapterHost), Route("three", RouteMode.Invalid)]);
+    var mixed = Frame(dashboard.Render(metrics.GetStatistics(), false, 60), 60);
+    Check(mixed.Contains(language["Route.Direct"]) && mixed.Contains(language["Route.AdapterHost"]) &&
+        mixed.Contains("/one/v1") && mixed.Contains("/two/v1") && mixed.Contains(language.Format("Route.More", 1)) &&
+        !mixed.Contains("fixture-local") && !mixed.Contains("mock.invalid"), mixed);
+    Check(mixed.Contains(language["Route.Host.Missing"]), "Narrow view lost Host status");
+    var wide = Frame(dashboard.Render(metrics.GetStatistics(), false, 100), 100);
+    Check(wide.Contains(language["Route.SetupRequired"]) && wide.Contains("/two/v1"), wide);
+    options.UseProfiles([]);
     var detail = Frame(sessions.Render());
-    Check(detail.Contains("1–6/7") && !detail.Contains("429"), detail);
+    Check(detail.Contains("1–6/7") && !detail.Contains("429") && detail.Contains("Host") &&
+        detail.Contains(language["Route.Column"]), detail);
     sessions.HandleAction(PageDown);
     Check(Frame(sessions.Render()).Contains("2–7/7"), "Scroll");
     metrics.ClearRequestHistory();

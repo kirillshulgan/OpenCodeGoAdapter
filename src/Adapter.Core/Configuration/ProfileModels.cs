@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OpenCodeGoAdapter.Credentials;
 
 namespace OpenCodeGoAdapter.Configuration;
 
@@ -16,11 +17,28 @@ public static class ProfileModels
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
     });
 
-    public static async Task<ModelListResult> LoadAsync(AdapterProfile profile, CancellationToken token)
+    public static Task<ModelListResult> LoadAsync(AdapterProfile profile, CancellationToken token)
     {
-        var address = profile.Address;
-        if (!profile.Settings.Enabled ||
-            !OpenCodeAdapterOptions.IsValidListenUrl(address.GetLeftPart(UriPartial.Authority)))
+        if (!profile.Settings.Enabled || profile.Settings.RouteMode is not (RouteMode.Direct or RouteMode.AdapterHost))
+            return Task.FromResult(new ModelListResult(new(OperationStatus.InvalidProfile), []));
+        return ReadAsync(profile.Address, profile.LocalKey,
+            id => profile.Keys.Any(k => id.Contains(k.Secret, StringComparison.Ordinal)), token);
+    }
+
+    public static Task<ModelListResult> LoadPrimaryAsync(OpenCodeAdapterOptions options, CredentialService credentials,
+        CancellationToken token)
+    {
+        if (options.Profiles.Length != 0 || !OpenCodeAdapterOptions.IsValidListenUrl(options.ListenUrl))
+            return Task.FromResult(new ModelListResult(new(OperationStatus.InvalidProfile), []));
+        if (!credentials.TryGetPair(out var local, out var provider))
+            return Task.FromResult(new ModelListResult(new(OperationStatus.InvalidCredentials), []));
+        return ReadAsync(new Uri(options.ApiBaseUrl), local, id => id.Contains(provider, StringComparison.Ordinal), token);
+    }
+
+    private static async Task<ModelListResult> ReadAsync(Uri address, string localKey, Func<string, bool> sensitive,
+        CancellationToken token)
+    {
+        if (!OpenCodeAdapterOptions.IsValidListenUrl(address.GetLeftPart(UriPartial.Authority)))
             return new(new(OperationStatus.InvalidProfile), []);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -29,7 +47,7 @@ public static class ProfileModels
         {
             var endpoint = new Uri(address.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/models");
             using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
-            request.Headers.Authorization = new("Bearer", profile.LocalKey);
+            request.Headers.Authorization = new("Bearer", localKey);
             using var response = await Local.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             var status = new OperationResult(OperationStatus.Http, (int)response.StatusCode);
             if (!status.Succeeded) return new(status, []);
@@ -49,8 +67,8 @@ public static class ProfileModels
                     field.ValueKind != JsonValueKind.String || field.GetString() is not { Length: > 0 and <= 256 } id ||
                     id.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || char.GetUnicodeCategory(c) ==
                         System.Globalization.UnicodeCategory.Format) ||
-                    id.Contains(profile.LocalKey, StringComparison.Ordinal) ||
-                    profile.Keys.Any(k => id.Contains(k.Secret, StringComparison.Ordinal)) || !seen.Add(id)) continue;
+                    id.Contains(localKey, StringComparison.Ordinal) || sensitive(id) ||
+                    HostConnection.ContainsTokenPattern(id) || !seen.Add(id)) continue;
                 if (ids.Count == MaxIds) return new(status, ids, true);
                 ids.Add(id);
             }

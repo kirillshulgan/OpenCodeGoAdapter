@@ -89,6 +89,7 @@ internal sealed partial class Checks : App
                 await ExerciseBackgroundAsync(Path.Combine(directory.FullName, "Background"), address, false);
             }
             await ExerciseStartupAsync(directory.FullName);
+            await ExerciseOfflineStartupAsync(directory.FullName);
             await ExerciseClosePathsAsync(paths);
             await RunWindowAsync(paths);
         }
@@ -181,7 +182,7 @@ internal sealed partial class Checks : App
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri(url) };
         var localKey = saved.AdapterKey ?? throw new InvalidOperationException("Missing local key after setup");
         client.DefaultRequestHeaders.Authorization = new("Bearer", localKey);
-        await ExercisePrimaryRouteAsync(paths, server, model, window, host, provider, client);
+        await ExercisePrimaryRouteAsync(paths, server, model, window, host, provider, client, tray);
         using var body = new StringContent("""{"model":"demo","messages":[{"role":"user","content":"private-message"}]}""",
             System.Text.Encoding.UTF8, "application/json");
         var response = client.PostAsync("/v1/chat/completions", body);
@@ -241,7 +242,9 @@ internal sealed partial class Checks : App
         await ExerciseProfilesAsync(paths, server, model, window, client, url, localKey);
         await ExerciseProfileRoutesAsync(paths, server, model, host, url);
         await ExercisePoolAsync(paths, server, model, window, client, provider);
-        await ExerciseModelsAsync(server, model, provider, url);
+        await ExerciseModelsAsync(server, model, provider, host, url);
+        await ExerciseRouteSwitchAsync(server, model, window, provider, host);
+        await ExerciseHostReplacementAsync(paths, server, model, window, provider, host, url);
         await ExerciseHistoryAsync(server, model, window);
         await ExerciseStatisticsAsync(server, model, window);
         await ExerciseJournalAsync(paths, server, model, window);
@@ -433,9 +436,11 @@ internal sealed partial class Checks : App
         internal TaskCompletionSource PoolRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int PoolCalls;
         internal bool ExercisePool;
+        internal Func<HttpRequestMessage, HttpResponseMessage>? Chat;
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Models;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (Chat != null && request.Method == HttpMethod.Post) return Chat(request);
             if (Models != null) return await Models(request, token);
             if (ExercisePool)
             {

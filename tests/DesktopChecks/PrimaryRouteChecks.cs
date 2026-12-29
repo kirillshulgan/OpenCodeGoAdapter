@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
 using Adapter.Desktop;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Hosting;
@@ -11,7 +12,7 @@ using OpenCodeGoAdapter.Proxy;
 internal sealed partial class Checks
 {
     private async Task ExercisePrimaryRouteAsync(ApplicationPaths paths, AdapterServer server,
-        DesktopViewModel model, MainWindow window, SettingsHost host, SlowHandler provider, HttpClient client)
+        DesktopViewModel model, MainWindow window, SettingsHost host, SlowHandler provider, HttpClient client, TrayProbe tray)
     {
         async Task<ProfileWindow> OpenAsync()
         {
@@ -69,6 +70,9 @@ internal sealed partial class Checks
         host.DenyChat = false;
         editor.Close();
         await WaitAsync(() => !model.Busy, "Primary cancel");
+        model.Refresh();
+        Check(model.Running && model.Addresses.Single().Mode == RouteMode.Direct &&
+            model.HostStatus.Contains("операция запрещена"), "Host denial changed local status or route");
         Check(settings.Shared == initial && changes == 0 && !File.Exists(manifest), "Cancelled primary edit persisted");
 
         editor = await OpenAsync();
@@ -100,6 +104,52 @@ internal sealed partial class Checks
             model.Options.Dirty && model.Options.LogLimit == "137" && !File.Exists(manifest) &&
             File.ReadAllBytes(settings.SettingsPath).SequenceEqual(terminal), "Primary persistence or settings isolation");
         Capture(window.Layout, "primary-card-ru", folder: "host-settings");
+        window.Navigation.SelectedIndex = (int)DesktopPage.Overview;
+        var observedCalls = host.Calls;
+        model.Refresh();
+        await WaitAsync(() => window.OverviewHost.IsVisible && window.OverviewHost.Text.Contains("получен ответ"),
+            "Missing Host overview");
+        Check(model.Addresses.Single() == new EndpointRoute(local, RouteMode.AdapterHost, "Через AdapterHost") &&
+            host.Calls == observedCalls, "Overview probed Host or showed stale route");
+        Capture(window.Layout, "routes-ru", folder: "host-settings");
+        var connection = services!.GetRequiredService<HostConnectionService>();
+        Click(window.TrayButton);
+        host.Reject = true;
+        var result = await Task.Run(() => connection.CheckAsync(connection.Current!, [], default));
+        Check(result.Status == HostCheckStatus.Unauthorized && !window.IsVisible &&
+            model.HostStatus.Contains("получен ответ"), "Hidden view polled status or test Host did not reject");
+        tray.CheckRemoteFailure();
+        Check(host.Calls == observedCalls + 1 && model.Running, "Menu issued an extra probe or stopped local server");
+        host.Reject = false;
+        window.RestoreFromTray();
+        Check(model.HostStatus.Contains("не авторизовано"), "Overview failed to refresh after restore");
+        window.Navigation.SelectedIndex = (int)DesktopPage.Profiles;
+        await WaitAsync(() => window.ChangePrimaryRoute.IsEnabled, "Return to primary settings");
+        var beforeModels = host.Calls;
+        host.Models = (request, _) =>
+        {
+            Check(request.Headers.GetValues(HostProtocol.TargetHeader).Single() == upstream + "models",
+                "Wrong primary model destination");
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"data":[{"id":"primary-demo"},{"id":"test-provider"}]}""")
+            };
+            response.Headers.Add(HostProtocol.SourceHeader, "provider");
+            return Task.FromResult(response);
+        };
+        _ = Dispatcher.InvokeAsync(() => window.PrimaryModels.Command.Execute(null));
+        await WaitAsync(() => Windows.OfType<ModelsWindow>().Any(w => w.IsVisible), "Primary models dialog");
+        var models = Windows.OfType<ModelsWindow>().Single();
+        var list = (ModelsViewModel)models.DataContext;
+        Check(models.Route.Text == "Через AdapterHost" && host.Calls == beforeModels && list.Choices.Length == 1,
+            "Primary models route or unexpected request");
+        Click(models.RunCheck);
+        await WaitAsync(() => !list.Loading, "Primary models response");
+        Check(list.Ids is ["primary-demo"] && host.Calls == beforeModels + 1 && server.Metrics!.HistoryCount == 0,
+            "Wrong primary models, leaked credentials or chat accounting");
+        Capture((FrameworkElement)models.Content, "primary-models-ru", folder: "host-settings");
+        models.Close();
+        await WaitAsync(() => !model.Busy, "Close primary models");
         model.Options.CancelCommand.Execute(null);
         settings.SettingsChanged -= Observe;
 

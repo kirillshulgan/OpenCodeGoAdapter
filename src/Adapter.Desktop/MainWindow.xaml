@@ -143,9 +143,17 @@
                                 <ItemsControl ItemsSource="{Binding Addresses}" MaxHeight="128">
                                     <ItemsControl.Template><ControlTemplate TargetType="ItemsControl"><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer></ControlTemplate></ItemsControl.Template>
                                     <ItemsControl.ItemTemplate><DataTemplate>
-                                        <TextBox Text="{Binding Mode=OneWay}" FontFamily="Consolas" IsReadOnly="True" TextWrapping="Wrap" Padding="0,4" Background="Transparent" BorderThickness="0"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="3*"/>
+                                                <ColumnDefinition Width="2*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Text="{Binding Url, Mode=OneWay}" FontFamily="Consolas" IsReadOnly="True" TextWrapping="Wrap" Padding="0,4" Background="Transparent" BorderThickness="0"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" TextWrapping="Wrap" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,0,0" FontWeight="SemiBold"/>
+                                        </Grid>
                                     </DataTemplate></ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                                <TextBlock x:Name="OverviewHost" Text="{Binding HostStatus}" Style="{StaticResource Muted}" Margin="0,6,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="0,0,0,14">
@@ -215,8 +223,11 @@
                                 </WrapPanel>
                                 <TextBlock Text="{Binding Primary.Url}" TextWrapping="Wrap" FontFamily="Consolas" Margin="0,4"/>
                                 <TextBlock Text="{Binding Primary.Upstream}" Style="{StaticResource Muted}" FontFamily="Consolas"/>
-                                <ui:Button x:Name="ChangePrimaryRoute" HorizontalAlignment="Left" Margin="0,14,0,0"
-                                           Content="{Binding [Primary.Edit]}" Command="{Binding EditPrimaryRouteCommand}"/>
+                                <WrapPanel Margin="0,14,0,0">
+                                    <ui:Button x:Name="ChangePrimaryRoute" Margin="0,0,8,0"
+                                               Content="{Binding [Primary.Edit]}" Command="{Binding EditPrimaryRouteCommand}"/>
+                                    <ui:Button x:Name="PrimaryModels" Content="{Binding [Models]}" Command="{Binding OpenModelsCommand}"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Visibility="{Binding NoProfiles,Converter={StaticResource Visible}}">

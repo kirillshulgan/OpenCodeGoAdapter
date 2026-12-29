@@ -11,8 +11,9 @@ internal sealed partial class ModelsViewModel(LocalizationService language, Prof
     public ProfileItem[] Choices => choices;
     public string this[string key] => language["Desktop." + key];
     public string ActionText => Loading ? language["Common.Cancel"] : this["ModelsCheck"];
+    public string RouteLabel => language["Route." + Selected.Route];
 
-    [ObservableProperty] private ProfileItem selected = initial;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RouteLabel))] private ProfileItem selected = initial;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ActionText))] private bool loading;
     [ObservableProperty] private string notice = language["Desktop.ModelsPrompt"];
     [ObservableProperty] private string error = "";
@@ -48,7 +49,7 @@ internal sealed partial class ModelsViewModel(LocalizationService language, Prof
         Loading = true;
         Ids = [];
         Error = "";
-        Notice = this["ModelsLoading"];
+        Notice = language["Connection.ModelsLoading"];
         try
         {
             var result = await Task.Run(() => load(id, request.Token), request.Token);
@@ -62,7 +63,7 @@ internal sealed partial class ModelsViewModel(LocalizationService language, Prof
             }
             Ids = result.Ids;
             Notice = Ids.Count == 0 ? this["ModelsEmpty"] :
-                language.Format(result.Truncated ? "Desktop.ModelsLimit" : "Desktop.ModelsCount", Ids.Count);
+                language.Format(result.Truncated ? "Desktop.ModelsLimit" : "Connection.ModelsCount", Ids.Count);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         finally
@@ -77,6 +78,8 @@ internal sealed partial class ModelsViewModel(LocalizationService language, Prof
 
     private string DescribeError(OperationResult result) => result.HttpStatus switch
     {
+        429 or 502 or 503 or 504 when Selected.Route == RouteMode.AdapterHost =>
+            language.Format("Connection.ModelsHostError", result.HttpStatus),
         401 or 403 or 429 => this["Models" + result.HttpStatus],
         504 => language["Connection.Timeout"],
         int code => language.Format(result.MessageKey, code),

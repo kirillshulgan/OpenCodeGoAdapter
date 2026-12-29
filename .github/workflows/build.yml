@@ -81,9 +81,17 @@ jobs:
         timeout-minutes: 3
         run: dotnet run --project tests/DesktopChecks -c Release
 
+      - name: Desktop and CLI handoff with shared routes and duplicate starts
+        timeout-minutes: 4
+        run: dotnet run --project tests/HandoffChecks -c Release
+
       - name: Adapter and Host over TLS with a local test provider
         timeout-minutes: 3
         run: dotnet run --project tests/HostEndToEnd -c Release
+
+      - name: Switch one endpoint route during two active SSE streams
+        timeout-minutes: 2
+        run: dotnet run --project tests/HostEndToEnd -c Release --no-build -- --route-switch
 
       - name: Package CLI and Desktop for Windows x64
         shell: pwsh

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Credentials;
+using OpenCodeGoAdapter.Hosting;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Proxy;
 
@@ -13,7 +14,8 @@ public sealed class ConnectionScreen(
     ConnectionTerminal terminal,
     LocalizationService language,
     ConsoleSettingsService settings,
-    IHttpClientFactory clients)
+    IProviderChecks checks,
+    RouteOverview routes)
 {
     private enum Item { Local, Generate, Copy, Upstream, Storage, Save, Check, Folder, Delete }
 
@@ -36,6 +38,8 @@ public sealed class ConnectionScreen(
             var page = new StringBuilder()
                 .AppendLine("OpenCode Go Adapter    /    " + T(firstRun ? "First" : "Title"))
                 .AppendLine(listenUrl.TrimEnd('/') + "/v1")
+                .AppendLine(language["Route." + settings.Current.PrimaryRouteMode])
+                .AppendLine(routes.HostStatus)
                 .AppendLine(credentials.Location).AppendLine();
 
             for (var i = 0; i < items.Length; i++)
@@ -172,13 +176,16 @@ public sealed class ConnectionScreen(
                             notice = language["Settings.UnsavedChanges"];
                             break;
                         }
-                        terminal.Show(T("Checking"));
-                        using (var client = clients.CreateClient(OpenCodeProxyService.HttpClientName))
+                        var route = settings.Current.PrimaryRouteMode;
+                        if (route is not (RouteMode.Direct or RouteMode.AdapterHost))
                         {
-                            var result = await ConnectionCheck.CheckModelsAsync(client, token);
-                            notice = result.HttpStatus is int status ? language.Format(result.MessageKey, status)
-                                : language[result.MessageKey];
+                            notice = language["Route.Invalid"];
+                            break;
                         }
+                        terminal.Show(T("Checking"));
+                        var result = await ConnectionCheck.CheckModelsAsync(route, credentials, checks, token);
+                        notice = result.HttpStatus is int status ? language.Format(result.MessageKey, status)
+                            : language[result.MessageKey];
                         break;
                     case Item.Folder:
                         terminal.OpenFolder(Path.GetDirectoryName(credentials.Location)!);

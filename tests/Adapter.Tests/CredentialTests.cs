@@ -1,4 +1,5 @@
 using OpenCodeGoAdapter.Credentials;
+using OpenCodeGoAdapter.Hosting;
 using OpenCodeGoAdapter.UI;
 using OpenCodeGoAdapter.UI.Screens;
 using static System.ConsoleKey;
@@ -145,8 +146,11 @@ public sealed class CredentialTests : TestApp
         }
     }
 
+    private RouteOverview Routes => new(Get<Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions>>(),
+        Settings, new HostConnectionService(new HostConnectionStore(Paths), new RejectDirectClient()), Get<LocalizationService>());
+
     private Task<bool> Show(CredentialService service, ScriptedTerminal terminal, bool first = true) =>
-        new ConnectionScreen(service, terminal, Get<LocalizationService>(), Settings, Get<IHttpClientFactory>())
+        new ConnectionScreen(service, terminal, Get<LocalizationService>(), Settings, Get<IProviderChecks>(), Routes)
             .ShowAsync(first, "http://127.0.0.1:5150", default);
 
     [Theory]
@@ -160,21 +164,30 @@ public sealed class CredentialTests : TestApp
         var terminal = new ScriptedTerminal();
         var language = Get<LocalizationService>();
         language.SetLanguage(locale);
+        await Settings.SaveAsync(Settings.Current with { PrimaryRouteMode = RouteMode.AdapterHost });
+        var editor = new SettingsScreen(Settings, language, Get<AdapterLogger>());
+        await editor.HandleActionAsync(OpenCodeGoAdapter.UI.ConsoleInputAction.NavigateRight, default);
+        Assert.True(await Settings.LoadAsync());
+        Assert.Equal(RouteMode.AdapterHost, Settings.Current.PrimaryRouteMode);
+        language.SetLanguage(locale);
         ProfileScreen Screen(AdapterProfile[] profiles) => new(new ProfileManager(Paths, new ProfileStore(Paths), profiles), profiles,
             terminal, language, service, Get<Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions>>(),
-            Get<IHttpClientFactory>());
+            Get<IProviderChecks>(), Settings, Routes);
         terminal.Press(I, C, Enter, Escape);
         await Screen([]).ShowAsync(true, default);
         Assert.Equal(service.LocalKey, terminal.Copied);
         Assert.Equal(Pair(), new CredentialStore(Paths).Load());
         var profiles = AdapterProfiles.Load(Paths);
         Assert.Equal(ClientMode.Copilot, profiles[0].Settings.Compatibility);
+        Assert.Equal(RouteMode.AdapterHost, profiles[0].Settings.RouteMode);
         terminal.Press(N);
         terminal.Type("Reserve");
         terminal.Type("private-reserve");
         terminal.Press(DownArrow, P, S, Escape);
         await Screen(profiles).ShowAsync(false, default);
+        Assert.Contains(language["Route.Host.Missing"], terminal.Pages.Last());
         Assert.Equal(KeyMode.Pinned, profiles[0].Settings.Selection);
+        Assert.Equal(RouteMode.AdapterHost, AdapterProfiles.Load(Paths)[0].Settings.RouteMode);
         Assert.Equal("private-reserve", AdapterProfiles.Load(Paths)[0].Candidates().Single().Secret);
         foreach (var page in terminal.Pages)
         {
@@ -182,6 +195,32 @@ public sealed class CredentialTests : TestApp
             Assert.DoesNotContain(service.LocalKey, page);
             Assert.DoesNotContain(service.UpstreamKey, page);
         }
+    }
+
+    [Theory]
+    [InlineData("ru")]
+    [InlineData("en")]
+    public async Task HostPrimaryCheckStaysLocalAndShowsWhyItCannotSend(string language)
+    {
+        var service = Service();
+        service.Save(Pair());
+        await Settings.SaveAsync(Settings.Current with { PrimaryRouteMode = RouteMode.AdapterHost, Language = language });
+        Get<LocalizationService>().SetLanguage(language);
+        var terminal = new ScriptedTerminal();
+        terminal.Press(DownArrow, DownArrow, DownArrow, DownArrow, DownArrow, DownArrow, Enter, Escape);
+        var screen = new ConnectionScreen(service, terminal, Get<LocalizationService>(), Settings,
+            new ProviderChecks(new DirectTransport(new RejectDirectClient()),
+                Get<Microsoft.Extensions.Options.IOptions<OpenCodeAdapterOptions>>(), App.Services), Routes);
+        Assert.True(await screen.ShowAsync(false, "http://127.0.0.1:5150", default));
+        Assert.Contains(Get<LocalizationService>()["Route.Host.Missing"], terminal.Pages.Last());
+        Assert.Contains(Get<LocalizationService>()["Route.AdapterHost"], terminal.Pages.Last());
+        Assert.EndsWith(Get<LocalizationService>()["Connection.HostCheckUnavailable"], terminal.Pages.Last().TrimEnd());
+    }
+
+    private sealed class RejectDirectClient : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) =>
+            throw new Xunit.Sdk.XunitException("Unexpected direct HTTP client.");
     }
 
     [Fact]

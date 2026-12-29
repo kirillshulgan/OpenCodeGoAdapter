@@ -21,7 +21,8 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
                 </DockPanel>
-                <TextBlock Text="{Binding Selected.Url}" Style="{StaticResource Muted}" FontFamily="Consolas" Margin="0,8,0,14"/>
+                <TextBlock x:Name="Route" Text="{Binding RouteLabel}" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                <TextBlock Text="{Binding Selected.Url}" Style="{StaticResource Muted}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,12"/>
             </StackPanel>
             <ui:Button DockPanel.Dock="Bottom" Margin="0,12,0,0" HorizontalAlignment="Right"
                        Content="{Binding [PoolClose]}" Click="CloseWindow" IsCancel="True"/>

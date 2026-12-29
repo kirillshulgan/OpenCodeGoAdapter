@@ -1,4 +1,3 @@
-using System.Net.Http;
 using CommunityToolkit.Mvvm.ComponentModel;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Localization;
@@ -8,7 +7,7 @@ namespace Adapter.Desktop;
 
 // A pool always belongs to the running profile. Only public labels and counters reach WPF.
 internal sealed partial class PoolViewModel(LocalizationService language, ProfileManager manager,
-    Func<AdapterProfile> current, IHttpClientFactory clients) : ObservableObject
+    Func<AdapterProfile> current, IProviderChecks checks) : ObservableObject
 {
     private const int PageSize = 20;
     private int _slot;
@@ -19,12 +18,14 @@ internal sealed partial class PoolViewModel(LocalizationService language, Profil
 
     public string this[string key] => language["Desktop." + key];
     public string Label => Settings.Label;
+    public string RouteLabel => language["Route." + Settings.RouteMode];
     public string Mode => Settings.Selection.ToString();
     public string ModeHint => this["Pool" + Mode];
     public string ToggleLabel => this[Disabled ? "ProfileEnable" : "ProfileDisable"];
     public bool CanSelect => !Disabled;
     public bool CanMove => _slot > 0;
-    public bool CanRefresh => Settings.Quota == QuotaSource.Go && Settings.Enabled && !Disabled;
+    public bool CanRefresh => Settings.RouteMode is RouteMode.Direct or RouteMode.AdapterHost &&
+        Settings.Quota == QuotaSource.Go && Settings.Enabled && !Disabled;
     public bool HasPrevious => First > 0;
     public bool HasNext => End < Settings.KeyEnvs.Length;
     public string Range => language.Format("Desktop.PoolPage", First + 1, End, Settings.KeyEnvs.Length);
@@ -132,19 +133,16 @@ internal sealed partial class PoolViewModel(LocalizationService language, Profil
 
     internal async Task RefreshGoAsync(CancellationToken token)
     {
-        if (!CanRefresh || Busy) return;
+        var profile = current();
+        if (Busy || !CanRefresh) return;
         Busy = true;
         Error = "";
         Notice = this["PoolRefreshing"];
-        var key = current().Keys[_slot];
+        var slot = _slot;
+        var key = profile.Keys[slot];
         try
         {
-            await Task.Run(async () =>
-            {
-                using var client = clients.CreateClient(OpenCodeProxyService.HttpClientName);
-                client.MaxResponseContentBufferSize = 65536;
-                await key.RefreshGoAsync(client, token);
-            }, token);
+            await Task.Run(() => ProfileManager.RefreshQuotaAsync(profile, checks, token, slot), token);
             Refresh();
             if (key.Usage().Stale) Error = this["PoolStale"];
         }

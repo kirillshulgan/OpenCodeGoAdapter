@@ -1,4 +1,5 @@
 using OpenCodeGoAdapter.Logging;
+using OpenCodeGoAdapter.Hosting;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Metrics;
@@ -15,14 +16,17 @@ public sealed class DashboardRenderer
     private readonly MetricsCollector _metrics;
     private readonly ConsoleSettingsService _settings;
     private readonly LocalizationService _localization;
+    private readonly RouteOverview _routes;
 
     public DashboardRenderer(
         MetricsCollector metrics,
         ConsoleSettingsService settings,
         LocalizationService localization,
         LogBuffer buffer,
-        RequestLogFormatter formatter)
+        RequestLogFormatter formatter,
+        RouteOverview routes)
     {
+        _routes = routes;
         _buffer = buffer;
         _formatter = formatter;
         _metrics = metrics;
@@ -105,7 +109,21 @@ public sealed class DashboardRenderer
             }
         }
 
-        var table = BuildRequestsTable(requests, width ?? GetConsoleWidth());
+        var columns = width ?? GetConsoleWidth();
+        var table = BuildRequestsTable(requests, columns);
+        var routes = _routes.Capture(2);
+        var lines = new List<string>();
+        foreach (var endpoint in routes.Endpoints)
+        {
+            var line = $"{endpoint.Label} · {endpoint.Url}";
+            // Keep the identifying path visible on narrow terminals. The Host state has its own row.
+            if (line.Length > columns && endpoint.Mode == RouteMode.AdapterHost)
+                line = $"{_localization["Route.AdapterHost"]} · {endpoint.Url}";
+            lines.Add(line.Length > columns ? line[..Math.Max(0, columns - 1)] + "…" : line);
+        }
+        if (routes.Total > routes.Endpoints.Count)
+            lines.Add(_localization.Format("Route.More", routes.Total - routes.Endpoints.Count));
+        lines.Add(routes.Host);
 
         var status = isPaused
             ? $"[yellow]{_localization["Dashboard.Paused"]}[/]"
@@ -116,7 +134,7 @@ public sealed class DashboardRenderer
                 $"OpenCode Go Adapter [grey]v{AdapterVersion.Value}[/]  {status}"),
             new Text(""),
             summary,
-            new Text(""),
+            new Text(string.Join("\n", lines)),
             table,
             _buffer.LastError is { } error
                 ? new Text($"{_localization["Logging.LastError"]} · {_formatter.FormatLine(error, _settings.Current)}",
@@ -207,6 +225,7 @@ public sealed class DashboardRenderer
             headers.Add(_localization["Dashboard.Model"]);
         }
 
+        headers.Add(_localization["Route.Column"]);
         headers.Add("HTTP");
 
         if (showDuration)
@@ -252,8 +271,8 @@ public sealed class DashboardRenderer
                 cells.Add(new Text(DisplayText.Model(request.Model)));
             }
 
-            cells.Add(new Text(
-                request.StatusCode?.ToString() ?? "—"));
+            cells.Add(new Text(request.Route is { } route ? _localization["Route.Short." + route] : "—"));
+            cells.Add(new Text(request.StatusCode?.ToString() ?? "—"));
 
             if (showDuration)
             {

@@ -5,10 +5,12 @@ using Adapter.Desktop;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Hosting;
+using OpenCodeGoAdapter.Proxy;
 
 internal sealed partial class Checks
 {
-    private async Task ExerciseModelsAsync(AdapterServer server, DesktopViewModel model, SlowHandler provider, string url)
+    private async Task ExerciseModelsAsync(AdapterServer server, DesktopViewModel model, SlowHandler provider,
+        SettingsHost host, string url)
     {
         var manager = server.RunningServices!.GetRequiredService<ProfileManager>();
         // The preceding pool test leaves its only key cooling down, even across host restarts.
@@ -68,6 +70,43 @@ internal sealed partial class Checks
             return Windows.OfType<ModelsWindow>().Single();
         }
 
+        var running = server.RunningServices!;
+        var activeManager = running.GetRequiredService<ProfileManager>();
+        var remote = second.Identity;
+        Check(activeManager.SetRouteMode(remote, RouteMode.AdapterHost).Succeeded, "Select Host for second profile");
+        await model.LoadProfilesAsync();
+        var countBefore = server.Metrics!.HistoryCount;
+        var remoteCalls = 0;
+        host.Models = (request, _) =>
+        {
+            Check(request.Headers.GetValues(HostProtocol.TargetHeader).Single() == "https://example.invalid/custom/models" &&
+                request.Headers.GetValues(HostProtocol.KeyHeader).Single() == "example-provider", "Wrong Host model target");
+            var ok = ++remoteCalls == 1;
+            var response = new HttpResponseMessage(ok ? HttpStatusCode.OK : HttpStatusCode.Forbidden)
+            {
+                Content = new StringContent(ok ? """{"data":[{"id":"remote-model"}]}""" : "private-detail")
+            };
+            response.Headers.Add(HostProtocol.SourceHeader, ok ? "provider" : "host");
+            return Task.FromResult(response);
+        };
+        var mixed = await OpenAsync(model.Profiles[1]);
+        var selection = (ModelsViewModel)mixed.DataContext;
+        Check(mixed.Route.Text == "Via AdapterHost" && remoteCalls == 0, "Host selection or implicit probe");
+        Click(mixed.RunCheck);
+        await WaitAsync(() => !selection.Loading, "Mixed Host models");
+        Check(selection.Ids is ["remote-model"] && calls == 0, "Host models bypassed route");
+        Click(mixed.RunCheck);
+        await WaitAsync(() => !selection.Loading, "Rejected Host models");
+        Check(selection.Ids.Count == 0 && selection.Error == server.Language.Format("Connection.ModelsHostError", 502) &&
+            remoteCalls == 2 && calls == 0 && model.Running && server.Metrics.HistoryCount == countBefore &&
+            running.GetRequiredService<AdapterProfile[]>()[1].Keys.Single().Usage().Errors == 0, "Host refusal affected pool");
+        mixed.Picker.SelectedIndex = 0;
+        Check(mixed.Route.Text == "Direct" && selection.Error == "", "Stale Host selection");
+        mixed.Close();
+        await WaitAsync(() => !model.Busy, "Close mixed models");
+        host.Models = null;
+        Check(activeManager.SetRouteMode(remote, RouteMode.Direct).Succeeded, "Restore second profile");
+        await model.LoadProfilesAsync();
         var dialog = await OpenAsync(first);
         var view = (ModelsViewModel)dialog.DataContext;
         Check(!view.Loading && calls == 0 && view.Selected == first && dialog.Picker.Items.Count == 2,
@@ -76,7 +115,7 @@ internal sealed partial class Checks
         await WaitAsync(() => firstRouteMatched || !view.Loading, "Slow models request");
         Check(firstRouteMatched && calls == 1 && view.Loading,
             $"First profile route: calls={calls}, matched={firstRouteMatched}, loading={view.Loading}, status={view.Error}");
-        Check(dialog.Picker.IsEnabled && view.Notice == view["ModelsLoading"], "Models blocked UI");
+        Check(dialog.Picker.IsEnabled && view.Notice == server.Language["Connection.ModelsLoading"], "Models blocked UI");
         dialog.Picker.SelectedIndex = 1;
         await WaitAsync(() => cancelled == 1 && !view.Loading, "Switch did not cancel");
         Check(view.Selected == second && calls == 1 && view.Notice == view["ModelsPrompt"], "Switch retried");

@@ -22,6 +22,7 @@
             <StackPanel>
                 <TextBlock Text="{Binding [PoolTitle]}" Style="{StaticResource Muted}"/>
                 <TextBlock Text="{Binding Label}" Style="{StaticResource Heading}" FontSize="21" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding RouteLabel}" Style="{StaticResource Muted}" TextWrapping="Wrap"/>
             </StackPanel>
         </DockPanel>
         <StackPanel DockPanel.Dock="Bottom">

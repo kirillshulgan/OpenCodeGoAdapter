@@ -110,7 +110,7 @@ public sealed partial class MetricsCollector : IDisposable
     /// Starts collecting measurements for a chat request.
     /// </summary>
     public RequestMetrics BeginRequest(
-        SessionResolutionResult session)
+        SessionResolutionResult session, RouteMode? route = null)
     {
         ArgumentNullException.ThrowIfNull(session);
 
@@ -119,7 +119,7 @@ public sealed partial class MetricsCollector : IDisposable
         var metrics = new RequestMetrics(
             settings.Diagnostics.ShowInteractionId ? session : session with { InteractionId = null },
             session.Profile == null ? settings.Metrics :
-                settings.Metrics with { InputTokens = true, OutputTokens = true });
+                settings.Metrics with { InputTokens = true, OutputTokens = true }, route);
 
         lock (_sync)
         {

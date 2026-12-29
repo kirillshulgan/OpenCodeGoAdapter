@@ -164,11 +164,15 @@ public sealed partial class HistoryViewModel : ObservableObject
             Field("Tools", s.ToolCalls), Field("Method", Method(s.ResolutionMethod))
         ]);
 
+    private string Route(RequestMetricsSnapshot r) =>
+        r.Route is { } mode ? _server.Language["Route." + mode] : "–";
+
     private HistoryRow Describe(RequestMetricsSnapshot r) => new(r.RequestId, r.SessionId,
-        Text(r.Model), $"{Text(r.Profile)}  ·  {ShortId(r.SessionId)}",
+        Text(r.Model), $"{Route(r)}  ·  {Text(r.Profile)}  ·  {ShortId(r.SessionId)}",
         r.CompletedAt.ToLocalTime().ToString("HH:mm:ss"), Status(r.Outcome, r.StatusCode), !r.IsSuccessful,
         [
-            Field("Profile", r.Profile), Field("Model", r.Model), Field("Session", ShortId(r.SessionId)),
+            Field("Profile", r.Profile), Field("Route", Route(r)),
+            Field("Model", r.Model), Field("Session", ShortId(r.SessionId)),
             Field("Outcome", Status(r.Outcome, r.StatusCode)), Field("Start", Stamp(r.StartedAt)),
             Field("Duration", Number(r.DurationSeconds)), Field("TTFT", Number(r.TTFTSeconds)),
             Field("Speed", Number(r.TokensPerSecond)), Field("Tokens", $"{Text(r.InputTokens)} / {Text(r.OutputTokens)}"),

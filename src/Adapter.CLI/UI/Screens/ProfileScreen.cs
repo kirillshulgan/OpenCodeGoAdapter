@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Credentials;
+using OpenCodeGoAdapter.Hosting;
 using OpenCodeGoAdapter.Localization;
 using OpenCodeGoAdapter.Proxy;
 using System.Security.Cryptography;
@@ -10,7 +11,8 @@ namespace OpenCodeGoAdapter.UI.Screens;
 
 public sealed class ProfileScreen(ProfileManager manager, AdapterProfile[] profiles,
     ConnectionTerminal terminal, LocalizationService language, CredentialService credentials,
-    IOptions<OpenCodeAdapterOptions> options, IHttpClientFactory clients)
+    IOptions<OpenCodeAdapterOptions> options, IProviderChecks checks, ConsoleSettingsService settings,
+    RouteOverview routes)
 {
     public bool Active => profiles.Length > 0;
     private string T(string key) => language["Profiles." + key];
@@ -33,22 +35,19 @@ public sealed class ProfileScreen(ProfileManager manager, AdapterProfile[] profi
                 var page = new StringBuilder().AppendLine(T(edit ? "Title" : "Pool"));
                 if (edit)
                 {
+                    page.AppendLine(routes.HostStatus);
                     if (list.Length == 0) page.AppendLine(T("Import"));
                     for (int i = 0; i < list.Length; i++)
                     {
                         var s = list[i].Settings;
-                        page.AppendLine($"{(index == i ? ">" : " ")} {s.Label}  {s.Url}  {s.Compatibility}  {(s.Enabled ? "" : T("Disabled"))}");
+                        page.AppendLine($"{(index == i ? ">" : " ")} {s.Label}  {s.Url}  {s.Compatibility}  {language["Route." + s.RouteMode]}  {(s.Enabled ? "" : T("Disabled"))}");
                     }
                     page.AppendLine(T("EditKeys"));
                 }
                 else
                 {
                     if (current == null || draft == null) return;
-                    if (draft.Quota == QuotaSource.Go && draft.Enabled)
-                    {
-                        using var client = clients.CreateClient(OpenCodeProxyService.HttpClientName);
-                        await ProfileManager.RefreshQuotaAsync(current, client, token);
-                    }
+                    await ProfileManager.RefreshQuotaAsync(current, checks, token);
                     RenderPool(page, current, slot);
                 }
 
@@ -70,7 +69,7 @@ public sealed class ProfileScreen(ProfileManager manager, AdapterProfile[] profi
                 {
                     OperationResult result;
                     if (key == ConsoleKey.I && list.Length == 0)
-                        result = manager.Import(credentials, options.Value);
+                        result = manager.Import(credentials, options.Value, settings.Current.PrimaryRouteMode);
                     else if (key == ConsoleKey.N) result = await EditAsync(null, token);
                     else if (draft == null) continue;
                     else if (key == ConsoleKey.Enter) result = await EditAsync(draft, token);
@@ -89,6 +88,8 @@ public sealed class ProfileScreen(ProfileManager manager, AdapterProfile[] profi
                 {
                     if (key == ConsoleKey.UpArrow) slot--;
                     else if (key == ConsoleKey.DownArrow) slot++;
+                    else if (key == ConsoleKey.M && current != null)
+                        notice = await CheckModelsAsync(current, token);
                     else notice = await EditPoolAsync(slot, key, draft, token);
                 }
             }
@@ -103,10 +104,27 @@ public sealed class ProfileScreen(ProfileManager manager, AdapterProfile[] profi
         }
     }
 
+    private async Task<string> CheckModelsAsync(AdapterProfile profile, CancellationToken token)
+    {
+        var mode = profile.Settings.RouteMode;
+        if (!profile.Settings.Enabled) return T("Disabled");
+        if (mode is not (RouteMode.Direct or RouteMode.AdapterHost)) return language["Route.Invalid"];
+        terminal.Show($"{profile.Settings.Url} · {language["Route." + mode]}\n{language["Connection.ModelsLoading"]}");
+        // Use the running loopback listener, never the selected row's key or the primary upstream URL.
+        var models = await ProfileModels.LoadAsync(profile, token);
+        var result = models.Result;
+        if (result.Succeeded)
+            return language.Format("Connection.ModelsCount", models.Truncated ? $"{models.Ids.Count}+" : models.Ids.Count);
+        if (mode == RouteMode.AdapterHost && result.HttpStatus is 429 or 502 or 503 or 504)
+            return language.Format("Connection.ModelsHostError", result.HttpStatus);
+        return result.HttpStatus is int code ? language.Format(result.MessageKey, code) : language[result.MessageKey];
+    }
+
     private void RenderPool(StringBuilder page, AdapterProfile profile, int slot)
     {
         var s = profile.Settings;
-        page.AppendLine($"{s.Label}   {s.Url}   {s.Selection}")
+        page.AppendLine($"{s.Label}   {s.Url}   {s.Selection}   {language["Route." + s.RouteMode]}")
+            .AppendLine(routes.HostStatus)
             .AppendLine(language["Connection.Pool"]);
         for (var i = Math.Max(0, slot - 4); i < Math.Min(profile.Keys.Length, slot + 5); i++)
         {
@@ -127,7 +145,7 @@ public sealed class ProfileScreen(ProfileManager manager, AdapterProfile[] profi
                 page.AppendLine($"{limit.Name}   {T("Remaining")} {limit.Remaining}/{limit.Total?.ToString() ?? "?"}   {reset}");
             }
         }
-        else page.AppendLine(T("Unknown"));
+        else page.AppendLine(stats.Stale ? $"{T("Unknown")}  {T("Stale")}" : T("Unknown"));
         page.AppendLine(language["Connection.PoolKeys"]).AppendLine(T("Actions"));
     }
 

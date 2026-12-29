@@ -21,7 +21,8 @@ internal sealed class Scenario(TestProvider provider, int providerPort, X509Cert
         if (!ok) throw new InvalidOperationException("Failed: " + step);
     }
 
-    public async Task RunAsync(string directory, string device, CancellationToken token)
+    public async Task RunAsync(string directory, string device,
+        LifecycleScenario? lifecycle, CancellationToken token)
     {
         var paths = new ApplicationPaths(directory);
         var url = $"http://127.0.0.1:{TestTls.FreePort()}";
@@ -71,6 +72,13 @@ internal sealed class Scenario(TestProvider provider, int providerPort, X509Cert
         var profiles = services.GetRequiredService<AdapterProfile[]>();
         var metrics = server.Metrics!;
         using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+        if (lifecycle is { Mode: RunMode.RouteSwitch })
+        {
+            await lifecycle.RunSwitchAsync(client, server, paths,
+                () => (Volatile.Read(ref _direct), Volatile.Read(ref _remote) - 3), token);
+            Check((await server.StopAsync(token)).State == ServerState.Stopped, "shutdown after route switch");
+            return;
+        }
         using (var spoof = new HttpRequestMessage(HttpMethod.Get, profiles[0].Settings.Url + "/models"))
         {
             spoof.Headers.Authorization = new("Bearer", profiles[0].LocalKey);
@@ -102,11 +110,12 @@ internal sealed class Scenario(TestProvider provider, int providerPort, X509Cert
     }
 
     // The client can see the final body byte before the server finishes its accounting.
-    private static async Task WaitForCompletionAsync(MetricsCollector metrics, int count, CancellationToken token)
+    internal static async Task WaitForCompletionAsync(MetricsCollector metrics, int count, CancellationToken token,
+        int active = 0)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
-        while (metrics.ActiveRequestCount != 0 || metrics.HistoryCount < count)
+        while (metrics.ActiveRequestCount != active || metrics.HistoryCount < count)
             await Task.Delay(10, timeout.Token);
         Check(metrics.HistoryCount == count, $"chat {count} accounted exactly once");
     }
@@ -157,6 +166,8 @@ internal sealed class Scenario(TestProvider provider, int providerPort, X509Cert
         for (var i = 0; i < history.Length; i++)
         {
             var row = history[i];
+            Check(row.Route == (i == 2 ? RouteMode.Direct : RouteMode.AdapterHost) &&
+                row.ToLogData().Route == row.Route, $"captured route {i}");
             var streaming = i == 1;
             Check(row.ResolutionMethod == (i < 3 ? SessionResolutionMethodEnum.ConversationAnchor :
                 SessionResolutionMethodEnum.OpenCode), "session method");

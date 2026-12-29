@@ -200,7 +200,7 @@ public sealed class OpenCodeProxyService
         // Detailed metrics are collected only for chat requests.
 
         RequestMetrics? metrics = session is not null
-            ? _metricsCollector.BeginRequest(session)
+            ? _metricsCollector.BeginRequest(session, route.Mode)
             : null;
 
 
@@ -509,6 +509,7 @@ public sealed class OpenCodeProxyService
                         Method = method.Method,
 
                         Endpoint = $"{profile?.Path ?? "/v1"}/{endpoint}",
+                        Route = route.Mode,
 
                         StatusCode = resultStatusCode,
 

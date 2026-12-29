@@ -91,6 +91,8 @@ internal sealed partial class Checks
         Check(live[0] == before && File.ReadAllText(file) == original, "Failed write changed live route");
         Click(editor.Save);
         await WaitAsync(() => !model.Busy, "Save live route");
+        model.Refresh();
+        Check(model.Addresses.Single().Mode == RouteMode.AdapterHost, "Stale route after hot switch");
         Check(live[0].Settings.RouteMode == RouteMode.AdapterHost && live[0].Keys == before.Keys &&
             live[0].LocalKey == before.LocalKey && !model.RestartPending && server.RunningServices == services &&
             AdapterProfiles.Load(paths).Single().Settings.RouteMode == RouteMode.AdapterHost, "Live switch lost key or server");
@@ -130,6 +132,8 @@ internal sealed partial class Checks
         Click(editor.Save);
         await WaitAsync(() => !model.Busy, "Save new Host profile");
         var saved = AdapterProfiles.Load(paths);
+        model.Refresh();
+        Check(model.Addresses.Single().Label == "Direct", "Pending profile exposed as active");
         Check(saved.Length == 2 && saved[1].Settings.RouteMode == RouteMode.AdapterHost &&
             saved[0].Settings.RouteMode == RouteMode.Direct && model.RestartPending && live.Length == 1 &&
             !File.ReadAllText(file).Contains("test-route-only-provider"), "Wrong route after creation");

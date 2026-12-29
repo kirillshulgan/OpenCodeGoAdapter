@@ -28,6 +28,8 @@ internal sealed partial class Checks
         public bool DenyChat;
         public bool Reject;
         public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Models;
+        public Func<HttpRequestMessage, HttpResponseMessage>? Chat;
+        public Func<Uri, CancellationToken, Task<bool>>? Permission;
         public TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<string> Targets { get; } = [];
 
@@ -35,6 +37,7 @@ internal sealed partial class Checks
         {
             Interlocked.Increment(ref Calls);
             var uri = request.RequestUri!;
+            if (Chat != null && uri.AbsolutePath == HostProtocol.Route(HostOperation.Chat).Path) return Chat(request);
             if (Models != null && uri.AbsolutePath == "/host/v1/models") return await Models(request, token);
             var status = uri.AbsolutePath == HostProtocol.StatusPath;
             Check(!System.Windows.Application.Current.Dispatcher.CheckAccess() &&
@@ -49,8 +52,10 @@ internal sealed partial class Checks
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
             }
             if (!status) Targets.Add(request.Headers.GetValues(HostProtocol.TargetHeader).Single());
+            var denied = !status && (DenyChat && uri.AbsolutePath.EndsWith("/chat") ||
+                Permission != null && !await Permission(uri, token));
             var code = Reject ? HttpStatusCode.Unauthorized : status ? HttpStatusCode.OK :
-                DenyChat && uri.AbsolutePath.EndsWith("/chat") ? HttpStatusCode.Forbidden : HttpStatusCode.NoContent;
+                denied ? HttpStatusCode.Forbidden : HttpStatusCode.NoContent;
             var response = new HttpResponseMessage(code);
             if (status) response.Content = new StringContent("""{"version":"test","protocolVersion":1}""");
             response.Headers.Add(HostProtocol.SourceHeader, "host");

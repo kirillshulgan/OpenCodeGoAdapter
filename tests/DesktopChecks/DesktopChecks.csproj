@@ -8,6 +8,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../HostEndToEnd/TestTls.cs" Link="TestTls.cs" />
     <ProjectReference Include="../../src/Adapter.Desktop/Adapter.Desktop.csproj" />
     <ProjectReference Include="../../src/Adapter.CLI/Adapter.CLI.csproj" />
   </ItemGroup>
