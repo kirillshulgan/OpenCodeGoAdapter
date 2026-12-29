@@ -369,6 +369,7 @@ FodyWeavers.xsd
 **/appsettings.*.Local.json
 **/secrets.json
 adapterhost.local.json
+/deploy/adapterhost/secrets/
 hostconnection.json
 hostconnection.json.*.tmp
 

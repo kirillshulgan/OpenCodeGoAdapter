@@ -1,0 +1,8 @@
+# Only the Host build inputs may enter the context.
+**
+!Directory.Build.props
+!src/Adapter.Host/Adapter.Host.csproj
+!src/Adapter.Host/*.cs
+!src/Adapter.Core/AdapterVersion.cs
+!src/Adapter.Core/Proxy/UpstreamTarget.cs
+!src/Adapter.Server/Proxy/HostProtocol.cs

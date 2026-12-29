@@ -6,6 +6,13 @@ using System.Text.Json;
 using HostEndToEnd;
 using static HostEndToEnd.Scenario;
 
+if (args is ["--compose"] or ["--compose-host"])
+{
+    if (args[0] == "--compose") await ComposeChecks.RunAsync();
+    else await ComposeProvider.RunAsync();
+    return;
+}
+
 var mode = args switch
 {
     [] => RunMode.Normal,

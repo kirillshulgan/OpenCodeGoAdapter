@@ -1,0 +1,12 @@
+# Test-only entry point. The driver copies AdapterHost.dll from the running image.
+services:
+  adapterhost:
+    entrypoint: ["dotnet", "/fixture/HostEndToEnd.dll"]
+    command: ["--compose-host"]
+    volumes:
+      - type: bind
+        source: ${ADAPTERHOST_SECRETS_DIR:?Temporary test directory required}/fixture
+        target: /fixture
+        read_only: true
+        bind:
+          create_host_path: false
