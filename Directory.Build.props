@@ -1,6 +1,5 @@
 <Project>
   <PropertyGroup>
-    <!-- The production package remains 0.0.2 until both new entry points are ready. -->
-    <Version>0.0.2</Version>
+    <Version>0.0.3</Version>
   </PropertyGroup>
 </Project>

@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       version: ${{ steps.metadata.outputs.version }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -40,6 +41,7 @@ jobs:
             throw "Expected tag v$version"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
+          "package=artifacts/$version/single-file/OpenCodeGoAdapter-$version-win-x64.zip" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -79,21 +81,62 @@ jobs:
         timeout-minutes: 3
         run: dotnet run --project tests/DesktopChecks -c Release
 
-      - name: Package and verify Windows x64
+      - name: Package CLI and Desktop for Windows x64
         shell: pwsh
+        run: ./Publish-Release.ps1
+
+      - name: Test both EXEs, profiles and directory conflicts from the ZIP
+        id: verify
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+          PACKAGE: ${{ steps.metadata.outputs.package }}
         run: |
-          ./Publish-Release.ps1
-          ./.github/scripts/Test-Package.ps1 -Version '${{ steps.metadata.outputs.version }}'
-          ./tests/Test-Stage4.ps1
+          ./.github/scripts/Test-Package.ps1 -Version $env:VERSION
+          $hash = (Get-FileHash -LiteralPath $env:PACKAGE -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+
+      - name: Check CLI ownership and recovery
+        shell: pwsh
+        run: ./tests/Test-Stage4.ps1
 
       - name: Store verified release files
         uses: actions/upload-artifact@v7
         with:
           name: windows-x64
-          path: artifacts/${{ steps.metadata.outputs.version }}/single-file/OpenCodeGoAdapter-${{ steps.metadata.outputs.version }}-win-x64.zip*
+          path: |
+            ${{ steps.metadata.outputs.package }}
+            ${{ steps.metadata.outputs.package }}.sha256
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      - name: Download the uploaded Windows package
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+          path: ${{ runner.temp }}/verified-package
+
+      - name: Compare downloaded files with the tested package
+        shell: pwsh
+        env:
+          PACKAGE: ${{ steps.metadata.outputs.package }}
+          EXPECTED_SHA256: ${{ steps.verify.outputs.sha256 }}
+        run: |
+          $name = Split-Path -Leaf $env:PACKAGE
+          $dir = Join-Path $env:RUNNER_TEMP 'verified-package'
+          $files = @(Get-ChildItem -LiteralPath $dir -Force -Name)
+          if (Compare-Object @($name, "$name.sha256") $files -CaseSensitive) {
+            throw 'Expected exactly the ZIP and its checksum in windows-x64'
+          }
+          $zip = Join-Path $dir $name
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -cne $env:EXPECTED_SHA256 -or
+              (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -cne "$hash  $name") {
+            throw 'Downloaded artifact does not match the tested package'
+          }
+          Write-Host "Verified windows-x64: $name SHA-256 $hash"
 
   draft:
     needs: build
@@ -114,6 +157,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           $repo = $env:GITHUB_REPOSITORY
           $tag = $env:GITHUB_REF_NAME
@@ -127,13 +171,21 @@ jobs:
           $name = "OpenCodeGoAdapter-$env:VERSION-win-x64.zip"
           $zip = "package/$name"
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ((Get-Content "$zip.sha256" -Raw).Trim() -cne "$hash  $name") { throw 'Checksum mismatch' }
+          if ($hash -cne $env:EXPECTED_SHA256 -or
+              (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -cne "$hash  $name") {
+            throw 'Release files do not match the tested package'
+          }
           $notes = @"
-          Для Windows x64 требуется ASP.NET Core Runtime 10. Распакуйте $name и запустите AdapterCLI.exe.
+          Распакуйте $name в отдельную папку на Windows x64. Выберите один из двух интерфейсов:
 
-          [Инструкция](https://github.com/$repo/blob/$tag/README.md) · [Изменения](https://github.com/$repo/blob/$tag/CHANGELOG.md)
+          - **AdapterCLI.exe** (терминал): требуется ASP.NET Core Runtime 10 x64.
+          - **AdapterDesktop.exe** (окно и системный трей): требуются ASP.NET Core Runtime 10 x64 и Windows Desktop Runtime 10 x64.
 
-          SHA-256 ($name) — $hash
+          Можно оставить только нужный EXE и общий LICENSE.txt. Чтобы сменить интерфейс с тем же каталогом данных, завершите CLI клавишей F10 или выберите «Выход» в меню значка Desktop.
+
+          [Запуск](https://github.com/$repo/blob/$tag/README.md) · [Desktop](https://github.com/$repo/blob/$tag/docs/UserGuide/Desktop.md) · [Изменения](https://github.com/$repo/blob/$tag/CHANGELOG.md)
+
+          SHA-256 ($name): $hash
           "@
           gh release create $tag $zip "$zip.sha256" --repo $repo --verify-tag --draft `
             --title "OpenCode Go Adapter $env:VERSION" --notes $notes
