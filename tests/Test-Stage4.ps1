@@ -1,9 +1,11 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([string]$PreviewDirectory)
+param([string]$PreviewDirectory, [string]$BackgroundChecks)
 
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Windows x64 is required.' }
+if ($BackgroundChecks -and !$PreviewDirectory) { throw 'BackgroundChecks requires PreviewDirectory' }
+if ($BackgroundChecks) { $BackgroundChecks = (Resolve-Path -LiteralPath $BackgroundChecks).Path }
 $repo = Split-Path $PSScriptRoot
 $version = ([xml](Get-Content "$repo/Directory.Build.props" -Raw)).Project.PropertyGroup.Version
 $name = "OpenCodeGoAdapter-$version-win-x64"
@@ -22,7 +24,7 @@ function Get-TestAddress {
     } finally { $listener.Stop() }
 }
 
-function Start-TestAdapter($exe, $directory, $url, [switch]$Empty) {
+function Start-TestAdapter($exe, $directory, $url, [switch]$Empty, [switch]$Automatic, [switch]$BackgroundOwner) {
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
     $info.WorkingDirectory = $root
     $info.UseShellExecute = $false
@@ -31,8 +33,13 @@ function Start-TestAdapter($exe, $directory, $url, [switch]$Empty) {
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
-    $info.ArgumentList.Add('--data-directory')
-    $info.ArgumentList.Add($directory)
+    if ($BackgroundOwner) {
+        foreach ($arg in '--background-check', $directory, $url, '--tray-shell') { $info.ArgumentList.Add($arg) }
+    } else {
+        if ($Automatic) { $info.ArgumentList.Add('--autostart') }
+        $info.ArgumentList.Add('--data-directory')
+        $info.ArgumentList.Add($directory)
+    }
     $info.Environment.Clear()
     foreach ($key in 'SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','LOCALAPPDATA','ProgramFiles','ProgramData','DOTNET_ROOT','DOTNET_ROOT_X64') {
         $value = [Environment]::GetEnvironmentVariable($key)
@@ -83,6 +90,16 @@ function Wait-TestWindow($process, $pattern) {
         Start-Sleep -Milliseconds 100
     }
     throw "Expected window '$pattern'"
+}
+
+function Assert-ManualLaunchRejected($primary, $exe, $directory, $url) {
+    $snapshot = Get-TestSnapshot $directory
+    $manual = Start-TestAdapter $exe $directory $url
+    Wait-TestWindow $manual '^OpenCode Go Adapter$'
+    if (!$manual.CloseMainWindow()) { throw 'Cannot dismiss the second Desktop warning' }
+    Assert-TestExit $manual 2 '.*'
+    Assert-TestHealth $primary $url
+    if ((Get-TestSnapshot $directory) -cne $snapshot) { throw 'Manual launch changed data of the running instance' }
 }
 
 function Get-TestControl($process, [string]$id, [string]$caption = '') {
@@ -174,6 +191,57 @@ try {
         Write-Output 'CLI and Desktop matrix, active listeners and graceful exit OK'
 
         Add-Type -AssemblyName UIAutomationClient
+        # Exercise the published entry point without registering anything in the user's Startup folder.
+        $auto = (New-Item -ItemType Directory -Path "$root/Вход в Windows").FullName
+        $autoBin = (New-Item -ItemType Directory -Path "$root/Desktop с пробелами").FullName
+        $autoExe = Join-Path $autoBin 'AdapterDesktop.exe'
+        Copy-Item -LiteralPath $desktop -Destination $autoExe
+        $automatic = Start-TestAdapter $autoExe $auto $b -Automatic
+        Assert-TestHealth $automatic $b
+        Wait-TestWindow $automatic 'OpenCode Go Adapter.*v\d'
+        Assert-ManualLaunchRejected $automatic $autoExe $auto $b
+        Write-Output 'Ordinary Desktop over published --autostart: warning, exit 2, original health and files OK'
+        Assert-TestExit (Start-TestAdapter $autoExe $auto $b -Automatic) 2 '.*'
+        Assert-TestExit (Start-TestAdapter $previewCli $auto $b) 2 'уже работает'
+        if (!$automatic.CloseMainWindow()) { throw 'Cannot close autostarted Desktop' }
+        Assert-TestExit $automatic 0 '.*'
+        @{StartInTray=$true} | ConvertTo-Json | Set-Content "$auto/desktopsettings.json" -Encoding utf8
+        $failed = Start-TestAdapter $autoExe $auto $a -Automatic
+        Wait-TestWindow $failed 'OpenCode Go Adapter.*v\d'
+        if (!$failed.CloseMainWindow()) { throw 'Cannot close Desktop after autostart bind failure' }
+        Assert-TestExit $failed 0 '.*'
+        $setup = Start-TestAdapter $autoExe $auto $b -Empty -Automatic
+        Invoke-TestButton (Get-TestControl $setup 'Cancel' 'Отмена')
+        Assert-TestExit $setup 0 '.*'
+        Write-Output 'Autostart: spaced paths, duplicate rejection, bind error and wizard recovery OK'
+
+        if ($BackgroundChecks) {
+            # The WPF test owner injects only the upstream SSE response and menu selection.
+            $background = "$root/Фоновый запуск SSE"
+            $owner = Start-TestAdapter $BackgroundChecks $background $b -BackgroundOwner -Empty
+            $ready = $owner.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(20)).GetAwaiter().GetResult()
+            if ($ready -cne 'BACKGROUND_READY') {
+                if ($owner.HasExited) { Write-Output $owner.StandardError.ReadToEnd() }
+                throw 'Hidden owner did not receive the first SSE event'
+            }
+            Assert-ManualLaunchRejected $owner $autoExe $background $b
+            Assert-TestExit (Start-TestAdapter $previewCli $background $b) 2 'уже работает'
+            $owner.StandardInput.WriteLine('continue')
+            $owner.StandardInput.Flush()
+            if (!$owner.WaitForExit(20000)) { throw 'Timed out exiting during SSE' }
+            $report = $owner.StandardOutput.ReadToEnd()
+            Write-Output $report
+            if ($owner.ExitCode -ne 0 -or $report -notmatch 'Background SSE Restart:' -or
+                $report -notmatch 'Background SSE Exit:' -or $report -notmatch 'Tray \(Windows\)') {
+                throw "Background check failed: $($owner.StandardError.ReadToEnd())"
+            }
+            $next = Start-TestAdapter $previewCli $background $b
+            Assert-TestHealth $next $b
+            $next.Kill()
+            $next.WaitForExit()
+            Write-Output 'Hidden WPF owner with active SSE: normal Desktop and CLI rejected, CLI acquired same port and directory after Exit OK'
+        }
+
         $cancelled = Start-TestAdapter $desktop "$root/Wizard" $b -Empty
         $cancel = Get-TestControl $cancelled 'Cancel' 'Отмена'
         Assert-TestExit (Start-TestAdapter $cli "$root/Wizard" $b -Empty) 2 'уже работает'

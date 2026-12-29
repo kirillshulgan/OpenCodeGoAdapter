@@ -21,6 +21,10 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
 {
     private readonly AdapterServer _server;
     private readonly DesktopPreferences _preferences;
+    private readonly DesktopStartup? _startup;
+    private DesktopStartup.State? _startupState;
+    private bool _startupFailed;
+    private int _startupTicket;
     private readonly DispatcherTimer _timer;
     private readonly CancellationTokenSource _closing = new();
     private readonly RequestLogFormatter _formatter;
@@ -35,10 +39,11 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     private ServerSnapshot? _snapshot;
     private string? _language;
     private Task? _pending;
+    private bool _preferencesLoaded;
     private bool _closed;
 
     public DesktopViewModel(AdapterServer server, DesktopPreferences preferences, ApplicationPaths paths,
-        Dispatcher dispatcher)
+        Dispatcher dispatcher, DesktopStartup? startup = null)
     {
         _server = server;
         History = new HistoryViewModel(server);
@@ -47,6 +52,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         Options = new SharedOptionsViewModel(server.Language);
         _profiles = new ProfileManager(paths, new ProfileStore(paths), []);
         _preferences = preferences;
+        _startup = startup;
         _formatter = new RequestLogFormatter(server.Language);
         Series = [_bars];
         _timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
@@ -62,7 +68,20 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     public bool Running => _server.Snapshot.State == ServerState.Running;
     public bool English => _server.Language.CurrentLanguage == "en";
     public bool Dark => _preferences.Dark;
-    public bool CanChangeTheme => !_preferences.Invalid && !Busy;
+    public bool CloseToTray => _preferences.CloseToTray;
+    public bool MinimizeToTray => _preferences.MinimizeToTray;
+    public bool StartInTray => _preferences.StartInTray;
+    public bool AutoStart => _startupState == DesktopStartup.State.On;
+    public bool CanChangeStartup => !_closed && !Busy && _startupState is DesktopStartup.State.On or DesktopStartup.State.Off;
+    public bool CanChangeStartInTray => AutoStart && CanChangeDesktopSettings;
+    public string? StartupError => _startupState switch
+    {
+        DesktopStartup.State.Conflict => this["StartupConflict"],
+        DesktopStartup.State.Unavailable => this["StartupUnavailable"],
+        _ => _startupFailed ? this["StartupFailed"] : null
+    };
+    public bool CanChangeDesktopSettings => _preferencesLoaded && !_preferences.Invalid && !Busy && !_closed;
+    public bool CanHideToTray => !Busy && !_closed;
     public bool CanChangeLanguage => !Busy && _server.Settings != null &&
         _server.Snapshot.ErrorKey != "Server.SettingsFailed";
     public HistoryViewModel History { get; }
@@ -88,8 +107,9 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     public bool NoQuota => Limits.Count == 0;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PageTitle))] private int page;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanChangeTheme)), NotifyPropertyChangedFor(nameof(CanChangeLanguage)),
-        NotifyPropertyChangedFor(nameof(CanEditProfiles))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanChangeDesktopSettings)), NotifyPropertyChangedFor(nameof(CanChangeLanguage)),
+        NotifyPropertyChangedFor(nameof(CanChangeStartup)), NotifyPropertyChangedFor(nameof(CanChangeStartInTray)),
+        NotifyPropertyChangedFor(nameof(CanEditProfiles)), NotifyPropertyChangedFor(nameof(CanHideToTray))]
     private bool busy;
     [ObservableProperty] private string? error;
     [ObservableProperty] private string? preferenceError;
@@ -108,6 +128,12 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     {
         await _preferences.LoadAsync();
         if (_closed) return;
+        _preferencesLoaded = true;
+        OnPropertyChanged(nameof(CloseToTray));
+        OnPropertyChanged(nameof(MinimizeToTray));
+        OnPropertyChanged(nameof(StartInTray));
+        OnPropertyChanged(nameof(CanChangeStartInTray));
+        OnPropertyChanged(nameof(CanChangeDesktopSettings));
         ApplyTheme();
         _timer.Start();
         await ControlCommand.ExecuteAsync("Start");
@@ -119,10 +145,20 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         Statistics.ApplyTheme(Dark);
         YAxes[0].LabelsPaint = new SolidColorPaint(Dark ? new SKColor(182, 199, 214) : new SKColor(80, 102, 120));
         OnPropertyChanged(nameof(Dark));
-        OnPropertyChanged(nameof(CanChangeTheme));
     }
 
     private void Tick(object? sender, EventArgs e) => Refresh();
+
+    internal void SetTrayHidden(bool hidden)
+    {
+        if (_closed) return;
+        if (hidden) _timer.Stop();
+        else
+        {
+            Refresh();
+            _timer.Start();
+        }
+    }
 
     internal void Refresh()
     {
@@ -138,6 +174,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
             ProfileNotice = ProfileError = null;
             OnPropertyChanged("Item[]");
             OnPropertyChanged(nameof(English));
+            OnPropertyChanged(nameof(StartupError));
             OnPropertyChanged(nameof(PageTitle));
             if (_preferences.Invalid) PreferenceError = this["ThemeError"];
         }
@@ -278,9 +315,58 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private Task ThemeAsync(string value) => ExecuteAsync(async () =>
     {
-        await _preferences.SaveAsync(value == "Dark");
+        await _preferences.SaveAsync(dark: value == "Dark");
         ApplyTheme();
     });
+
+    [RelayCommand]
+    private async Task ToggleWindowBehaviorAsync(string option)
+    {
+        if (!CanChangeDesktopSettings) return;
+        await ExecuteAsync(() => option switch
+        {
+            nameof(CloseToTray) => _preferences.SaveAsync(closeToTray: !CloseToTray),
+            nameof(MinimizeToTray) => _preferences.SaveAsync(minimizeToTray: !MinimizeToTray),
+            nameof(StartInTray) when AutoStart => _preferences.SaveAsync(startInTray: !StartInTray),
+            _ => Task.CompletedTask
+        });
+        // Re-read the committed value even when the write failed and the checkbox already toggled.
+        OnPropertyChanged(option);
+    }
+
+    internal async Task RefreshStartupAsync()
+    {
+        if (_startup == null || _closed || ToggleStartupCommand.IsRunning) return;
+        var ticket = ++_startupTicket;
+        _startupState = null;
+        OnPropertyChanged(nameof(CanChangeStartup));
+        OnPropertyChanged(nameof(CanChangeStartInTray));
+        var state = await Task.Run(_startup.Read);
+        if (!_closed && ticket == _startupTicket) UpdateStartup(state, false);
+    }
+
+    [RelayCommand]
+    private async Task ToggleStartupAsync()
+    {
+        if (_startup == null || !CanChangeStartup) return;
+        var enable = !AutoStart;
+        ++_startupTicket;
+        await ExecuteAsync(async () =>
+        {
+            var state = await Task.Run(() => _startup.SetEnabled(enable));
+            UpdateStartup(state, state != (enable ? DesktopStartup.State.On : DesktopStartup.State.Off));
+        });
+    }
+
+    private void UpdateStartup(DesktopStartup.State state, bool failed)
+    {
+        _startupState = state;
+        _startupFailed = failed;
+        OnPropertyChanged(nameof(AutoStart));
+        OnPropertyChanged(nameof(CanChangeStartup));
+        OnPropertyChanged(nameof(CanChangeStartInTray));
+        OnPropertyChanged(nameof(StartupError));
+    }
 
     private async Task ExecuteAsync(Func<Task> work)
     {
@@ -302,11 +388,17 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         }
     }
 
-    public async Task CloseAsync()
+    internal void BeginShutdown()
     {
+        if (_closed) return;
         _closed = true;
         _timer.Stop();
         _closing.Cancel();
+    }
+
+    public async Task CloseAsync()
+    {
+        BeginShutdown();
         if (_pending != null)
         {
             try { await _pending; }

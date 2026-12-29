@@ -7,6 +7,24 @@
         Title="{Binding Title}" Width="1060" Height="750" MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource SurfaceBrush}"
         Foreground="{DynamicResource InkBrush}" UseLayoutRounding="True" FontFamily="Segoe UI" FontSize="14">
+    <Window.Icon>
+        <DrawingImage>
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#6FE4BF">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,36,36" RadiusX="10" RadiusY="10"/>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Geometry="M 9 14 L 27 14 L 21 8 M 27 22 L 9 22 L 15 28">
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="#102E39" Thickness="3" LineJoin="Round" StartLineCap="Round" EndLineCap="Round"/>
+                        </GeometryDrawing.Pen>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+    </Window.Icon>
     <Window.Resources>
         <DataTemplate x:Key="Event">
             <Grid Margin="0,6">
@@ -46,11 +64,7 @@
         <Border Background="#142839" Padding="14,24,14,18">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,30">
-                    <Border Background="#6FE4BF" Width="36" Height="36" CornerRadius="10">
-                        <Path Stroke="#102E39" StrokeThickness="2.5" StrokeLineJoin="Round" StrokeEndLineCap="Round"
-                              StrokeStartLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Data="M 0 6 L 15 6 L 10 1 M 15 13 L 0 13 L 5 18"/>
-                    </Border>
+                    <Image Width="36" Height="36" Source="{Binding Icon,RelativeSource={RelativeSource AncestorType=Window}}"/>
                     <StackPanel Margin="10,0,0,0">
                         <TextBlock Foreground="White" Text="OpenCode Go" FontWeight="SemiBold" FontSize="15"/>
                         <TextBlock Foreground="#A5BDCA" Text="Adapter" FontSize="13"/>
@@ -94,12 +108,16 @@
                     </ui:Button>
                     <ui:Button x:Name="RestartButton" Appearance="Secondary" Content="{Binding [Restart]}" Command="{Binding ControlCommand}" CommandParameter="Restart" Visibility="{Binding Running,Converter={StaticResource Visible}}"/>
                     <ui:Button x:Name="StopButton" Appearance="Secondary" Margin="8,0,0,0" Content="{Binding [Stop]}" Command="{Binding ControlCommand}" CommandParameter="Stop" Visibility="{Binding Running,Converter={StaticResource Visible}}"/>
+                    <ui:Button x:Name="TrayButton" Appearance="Secondary" Margin="8,0,0,0" Visibility="Collapsed"
+                               Content="{Binding [TrayHide]}" ToolTip="{Binding [TrayHint]}" Click="HideToTray" IsEnabled="{Binding CanHideToTray}"
+                               AutomationProperties.AutomationId="HideToTray" AutomationProperties.Name="{Binding [TrayHint]}"/>
                 </StackPanel>
                 <TextBlock x:Name="PageHeading" Text="{Binding PageTitle}" FontSize="25" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             </DockPanel>
             <StackPanel Grid.Row="1">
                 <TextBlock Text="{Binding Error}" Style="{StaticResource ErrorText}" AutomationProperties.AutomationId="ServerError"/>
                 <TextBlock Text="{Binding PreferenceError}" Style="{StaticResource ErrorText}"/>
+                <TextBlock x:Name="TrayError" Text="{Binding [TrayUnavailable]}" Style="{StaticResource ErrorText}" Visibility="Collapsed"/>
             </StackPanel>
             <ScrollViewer Grid.Row="2" x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid Margin="0,0,6,8">
@@ -248,10 +266,38 @@
                                     <ui:Button x:Name="English" Content="English" Margin="8,0" Command="{Binding LanguageCommand}" CommandParameter="en"/>
                                 </WrapPanel>
                                 <TextBlock Text="{Binding [Theme]}" Style="{StaticResource Heading}"/>
-                                <WrapPanel Margin="0,12,0,0" IsEnabled="{Binding CanChangeTheme}">
+                                <WrapPanel Margin="0,12,0,0" IsEnabled="{Binding CanChangeDesktopSettings}">
                                     <ui:Button x:Name="Light" Content="{Binding [Light]}" Command="{Binding ThemeCommand}" CommandParameter="Light"/>
                                     <ui:Button x:Name="Dark" Content="{Binding [Dark]}" Margin="8,0" Command="{Binding ThemeCommand}" CommandParameter="Dark"/>
                                 </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                            <StackPanel IsEnabled="{Binding CanChangeDesktopSettings}">
+                                <TextBlock Text="{Binding [WindowBehavior]}" Style="{StaticResource Heading}"/>
+                                <CheckBox x:Name="CloseToTray" Margin="0,10,0,4" Foreground="{DynamicResource InkBrush}"
+                                          Content="{Binding [CloseToTray]}" IsChecked="{Binding CloseToTray, Mode=OneWay}"
+                                          Command="{Binding ToggleWindowBehaviorCommand}" CommandParameter="CloseToTray"/>
+                                <CheckBox x:Name="MinimizeToTray" Foreground="{DynamicResource InkBrush}"
+                                          Content="{Binding [MinimizeToTray]}" IsChecked="{Binding MinimizeToTray, Mode=OneWay}"
+                                          Command="{Binding ToggleWindowBehaviorCommand}" CommandParameter="MinimizeToTray"/>
+                                <TextBlock Text="{Binding [WindowBehaviorHint]}" Margin="0,10,0,0" TextWrapping="Wrap"
+                                           Style="{StaticResource Muted}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                            <StackPanel>
+                                <TextBlock Text="{Binding [Startup]}" Style="{StaticResource Heading}"/>
+                                <CheckBox x:Name="AutoStart" Margin="0,10,0,4" Foreground="{DynamicResource InkBrush}"
+                                          Content="{Binding [AutoStart]}" IsChecked="{Binding AutoStart, Mode=OneWay}"
+                                          IsEnabled="{Binding CanChangeStartup}" Command="{Binding ToggleStartupCommand}"/>
+                                <CheckBox x:Name="StartInTray" Foreground="{DynamicResource InkBrush}"
+                                          Content="{Binding [StartInTray]}" IsChecked="{Binding StartInTray, Mode=OneWay}"
+                                          IsEnabled="{Binding CanChangeStartInTray}"
+                                          Command="{Binding ToggleWindowBehaviorCommand}" CommandParameter="StartInTray"/>
+                                <TextBlock Text="{Binding [StartupHint]}" Margin="0,10,0,0" TextWrapping="Wrap"
+                                           Style="{StaticResource Muted}"/>
+                                <TextBlock Text="{Binding StartupError}" Style="{StaticResource ErrorText}" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
                         <local:SharedOptionsView x:Name="OptionsPanel" DataContext="{Binding Options}" Margin="0,14,0,0"

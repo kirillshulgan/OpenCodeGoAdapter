@@ -61,6 +61,7 @@ public sealed partial class DesktopViewModel
         if (value == (int)DesktopPage.History && !_closed) _ = History.RefreshAsync();
         if (value == (int)DesktopPage.Statistics && !_closed) _ = Statistics.RefreshAsync();
         if (value == (int)DesktopPage.Activity && !_closed) _ = Journal.RefreshAsync();
+        if (value == (int)DesktopPage.Settings && !_closed) _ = RefreshStartupAsync();
     }
 
     private static bool IsReadFailure(Exception ex) => ex is IOException or InvalidDataException

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Wpf.Ui.Controls;
@@ -10,6 +11,10 @@ namespace Adapter.Desktop;
 public partial class MainWindow : Window
 {
     private readonly DesktopViewModel _model;
+    private TrayIcon? _tray;
+    private WindowState _restoreState = WindowState.Normal;
+    private bool _exitRequested;
+    private bool _sessionEnding;
     private bool _closing;
     private bool _finished;
 
@@ -73,6 +78,94 @@ public partial class MainWindow : Window
 
     private void OpenActivity(object sender, RoutedEventArgs e) => _model.Page = (int)DesktopPage.Activity;
 
+    internal async Task StartAsync(bool automatic, TrayIcon.Notify? notify = null, TrayIcon.Track? track = null)
+    {
+        // The setup presenter shows the owner if credentials are needed before initialization completes.
+        if (!automatic) Show();
+        await _model.InitializeAsync();
+        if (_closing) return;
+        if (_model.SetupCancelled)
+        {
+            ExitApplication();
+            return;
+        }
+        if (!IsVisible)
+        {
+            if (automatic && _model.StartInTray && _model.Running && _model.Error == null &&
+                _model.PreferenceError == null && !_model.ProfilesUnreadable)
+            {
+                // Register against a real HWND without flashing the window. EnsureTray restores it on failure.
+                new WindowInteropHelper(this).EnsureHandle();
+                _model.SetTrayHidden(true);
+            }
+            else Show();
+        }
+        EnableTray(notify, track);
+    }
+
+    internal void EnableTray(TrayIcon.Notify? notify = null, TrayIcon.Track? track = null)
+    {
+        if (_closing || _tray != null) return;
+        _tray = new TrayIcon(this, _model, notify, track);
+        TrayButton.Visibility = Visibility.Visible;
+        if (EnsureTray() && WindowState == WindowState.Minimized && _model.MinimizeToTray)
+            HideInTray();
+    }
+
+    internal bool EnsureTray()
+    {
+        if (_closing || _tray == null) return false;
+        var available = _tray.EnsureRegistered();
+        TrayError.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+        if (!available && !IsVisible) RestoreFromTray();
+        return available;
+    }
+
+    private void HideToTray(object sender, RoutedEventArgs e)
+    {
+        if (_model.CanHideToTray) HideInTray();
+    }
+
+    private void HideInTray()
+    {
+        if (_closing || !IsVisible || !EnsureTray()) return;
+        _model.SetTrayHidden(true);
+        Hide();
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (WindowState != WindowState.Minimized)
+        {
+            _restoreState = WindowState;
+            return;
+        }
+        if (_tray == null || !_model.MinimizeToTray || _closing) return;
+        // Complete the native minimize transition before hiding the HWND.
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (WindowState == WindowState.Minimized && _model.MinimizeToTray) HideInTray();
+        });
+    }
+
+    internal void RestoreFromTray()
+    {
+        if (_closing) return;
+        var target = WindowState == WindowState.Minimized ? _restoreState : WindowState;
+        var hidden = !IsVisible;
+        if (hidden)
+        {
+            // WPF rejects Show() with ShowActivated=false and WindowState=Maximized.
+            if (!ShowActivated && WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            Show();
+        }
+        // Changing WindowState on a hidden minimized HWND may only update WPF's property.
+        if (WindowState != target) WindowState = target;
+        if (hidden) _model.SetTrayHidden(false);
+        if (ShowActivated) Activate();
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is >= Key.D1 and <= Key.D6)
@@ -84,17 +177,47 @@ public partial class MainWindow : Window
         base.OnPreviewKeyDown(e);
     }
 
+    internal void ExitApplication()
+    {
+        if (_closing) return;
+        _exitRequested = true;
+        Close();
+    }
+
+    internal void PrepareForSessionEnd()
+    {
+        // WPF may ignore Closing cancellation during logoff. Remove the icon synchronously.
+        _sessionEnding = true;
+        BeginShutdown();
+    }
+
+    private void BeginShutdown()
+    {
+        if (_closing) return;
+        _closing = true;
+        _tray?.Dispose();
+        _tray = null;
+        IsEnabled = false;
+        _model.PropertyChanged -= ModelChanged;
+        _model.BeginShutdown();
+    }
+
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (_finished) return;
+        if (_finished || _sessionEnding) return;
         e.Cancel = true;
         if (_closing) return;
-        _closing = true;
-        IsEnabled = false;
-        _model.PropertyChanged -= ModelChanged;
+        if (!_exitRequested && _tray != null && _model.CloseToTray)
+        {
+            // Hide only after WPF has cancelled the close. A failed registration leaves the window reachable.
+            await Dispatcher.InvokeAsync(HideInTray);
+            return;
+        }
+        BeginShutdown();
         await System.Windows.Threading.Dispatcher.Yield();
         await _model.CloseAsync();
+        if (_sessionEnding) return;
         _finished = true;
         Close();
     }

@@ -16,6 +16,8 @@ internal sealed class SetupPresenter(Dispatcher dispatcher)
         return await dispatcher.InvokeAsync(() =>
         {
             token.ThrowIfCancellationRequested();
+            if (Application.Current.MainWindow is MainWindow { IsVisible: false } owner)
+                owner.RestoreFromTray();
             var dialog = new SetupWindow(services.GetRequiredService<CredentialService>(),
                 services.GetRequiredService<LocalizationService>(), services.GetRequiredService<ConsoleSettingsService>(),
                 url) { Owner = Application.Current.MainWindow };

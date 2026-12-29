@@ -31,7 +31,10 @@ internal sealed partial class Checks : App
         try
         {
             ApplyPalette(false);
-            await ExerciseAsync().WaitAsync(TimeSpan.FromSeconds(90));
+            if (e.Args is ["--background-check", var directory, var url, "--tray-shell"])
+                await ExerciseBackgroundAsync(directory, url, true).WaitAsync(TimeSpan.FromSeconds(75));
+            else
+                await ExerciseAsync().WaitAsync(TimeSpan.FromSeconds(90));
             Shutdown(0);
         }
         catch (Exception ex)
@@ -75,12 +78,27 @@ internal sealed partial class Checks : App
     private async Task ExerciseAsync()
     {
         var directory = Directory.CreateTempSubdirectory("DesktopChecks-");
-        try { await RunWindowAsync(new ApplicationPaths(directory.FullName)); }
+        try
+        {
+            var paths = new ApplicationPaths(directory.FullName);
+            using (var port = new TcpListener(IPAddress.Loopback, 0))
+            {
+                port.Start();
+                var address = $"http://{port.LocalEndpoint}";
+                port.Stop();
+                await ExerciseBackgroundAsync(Path.Combine(directory.FullName, "Background"), address, false);
+            }
+            await ExerciseStartupAsync(directory.FullName);
+            await ExerciseClosePathsAsync(paths);
+            await RunWindowAsync(paths);
+        }
         finally { directory.Delete(true); }
     }
 
     private async Task RunWindowAsync(ApplicationPaths paths)
     {
+        using var owner = new ApplicationInstance(() => paths);
+        Check(owner.ExitCode == 0, "Test data ownership");
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
@@ -147,6 +165,8 @@ internal sealed partial class Checks : App
         Click(wizard.Save);
         await init;
         Check(model.Running && launches == 1, model.Error ?? "Start");
+        var tray = new TrayProbe(window);
+        tray.Attach();
         Check(!File.ReadAllText(paths.CredentialsPath).Contains("test-provider"), "Plaintext credential");
         var saved = new CredentialStore(paths).Load()!;
         Check(saved.Protection == CredentialProtection.WindowsDpapi, "Expected DPAPI");
@@ -163,6 +183,8 @@ internal sealed partial class Checks : App
         window.Navigation.SelectedIndex = (int)DesktopPage.Settings;
         Check(window.SettingsPage.IsVisible && !response.IsCompleted, "Dispatcher blocked");
         var visual = File.ReadAllText(paths.SettingsPath);
+        Check(window.CloseToTray.Content.Equals("При закрытии сворачивать в трей") &&
+            window.MinimizeToTray.Content.Equals("При сворачивании скрывать в трей"), "RU window preferences");
         await model.LanguageCommand.ExecuteAsync("en");
         await model.ThemeCommand.ExecuteAsync("Dark");
         Check(model.English && model.Dark && model.PageTitle == "Settings", "Theme or language");
@@ -172,9 +194,13 @@ internal sealed partial class Checks : App
         Check(readback.Dark, "Theme persistence");
         await Task.Delay(350);
         Capture(window.Layout, "settings");
+        await tray.HideDuringRequestAsync(paths, client, model);
         provider.Release.TrySetResult();
         using var result = await response;
         Check(result.IsSuccessStatusCode, "Chat failed");
+        await tray.RestoreAfterRequestAsync(model);
+        await tray.ExerciseWindowBehaviorAsync(paths, model, client);
+        Check(launches == 1, "Tray started another server");
         window.Navigation.SelectedIndex = 0;
         await WaitAsync(() => model.Total == 1 && model.Active == 0 && window.HasRenderedSeries(), "Chart");
         Check(!model.Events.Any(e => e.Message.Contains("private-message") || e.Message.Contains("test-provider")), "Log exposure");
@@ -203,14 +229,18 @@ internal sealed partial class Checks : App
         await start;
         await model.ControlCommand.ExecuteAsync("Restart");
         Check(model.Running && launches == 5 && model.Total == 1 && model.English, "Restart");
+        await tray.ExerciseCommandsAsync(paths, model, client, busy);
+        Check(launches == 10 && model.Total == 1, "Unexpected host starts or lost statistics");
         await ExerciseProfilesAsync(paths, server, model, window, client, url, localKey);
         await ExercisePoolAsync(paths, server, model, window, client, provider);
         await ExerciseModelsAsync(server, model, provider, url);
         await ExerciseHistoryAsync(server, model, window);
         await ExerciseStatisticsAsync(server, model, window);
         await ExerciseJournalAsync(paths, server, model, window);
-        window.Close();
+        Check(model.CloseToTray && model.MinimizeToTray, "Settings lost before Exit");
+        tray.ExitFromTray();
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        tray.VerifyRemoved();
         busy.Start();
         busy.Stop();
         Console.WriteLine("Wizard, DPAPI, save failure, live HTTP, Dispatcher, RU/EN, themes, scales, restart, profiles, pool 429/200, Pinned, models, cancellation, history, filters, eviction, reset and close OK");

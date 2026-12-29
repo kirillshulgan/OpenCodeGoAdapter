@@ -72,8 +72,7 @@ internal sealed partial class Checks
         Capture(window.Layout, "requests-en", folder: "stage7");
         window.Width = 720;
         window.Height = 520;
-        await Task.Delay(180);
-        Check(Grid.GetRow(ui.Details) == 1, "Compact layout");
+        await WaitAsync(() => ui.ActualWidth is > 0 and < 665 && Grid.GetRow(ui.Details) == 1, "Compact layout");
         Capture(window.Layout, "history-compact", folder: "stage7");
         for (var i = 5; i <= 14; i++) Add(i);
         await WaitAsync(() => view.Rows.Count == 10 && view.Selected == null && view.Message == view["Expired"],
