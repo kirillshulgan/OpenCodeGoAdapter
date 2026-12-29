@@ -5,7 +5,14 @@ namespace OpenCodeGoAdapter.Configuration;
 public enum PoolAction { Auto, Priority, Pin, Toggle, MoveFirst, Delete, Add, Replace, Rename }
 
 public sealed record ProfileEdit(string Name, string Url, string UpstreamBaseUrl,
-    ClientMode Compatibility, QuotaSource Quota, int RequestTimeoutMinutes, int CooldownSeconds);
+    ClientMode Compatibility, QuotaSource Quota, int RequestTimeoutMinutes, int CooldownSeconds,
+    RouteMode? RouteMode = null)
+{
+    // Older editors omit RouteMode. They must preserve the stored value, not force Direct.
+    public static ProfileEdit From(ProfileSettings profile) => new(profile.Name, profile.Url,
+        profile.UpstreamBaseUrl, profile.Compatibility, profile.Quota, profile.RequestTimeoutMinutes,
+        profile.CooldownSeconds, profile.RouteMode);
+}
 
 /// <summary>All writes are serialized. Listener changes take effect after restart, pool changes immediately.</summary>
 public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, AdapterProfile[] live)
@@ -14,12 +21,12 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
 
     public AdapterProfile[] Read() => AdapterProfiles.Load(paths);
 
-    /// <summary>Listener, routing and provider fields are read once per host start. Pool fields apply live.</summary>
+    /// <summary>Listener and provider changes require restart. Pools and route-only changes apply live.</summary>
     public static bool RestartPending(ProfileSettings saved, IReadOnlyList<AdapterProfile> running)
     {
         var current = running.FirstOrDefault(p => p.Settings.Identity == saved.Identity)?.Settings;
         return current == null || current.Url != saved.Url || current.UpstreamBaseUrl != saved.UpstreamBaseUrl ||
-            current.Name != saved.Name || current.Enabled != saved.Enabled ||
+            current.Name != saved.Name || current.Enabled != saved.Enabled || current.RouteMode != saved.RouteMode ||
             current.Compatibility != saved.Compatibility || current.Quota != saved.Quota ||
             current.RequestTimeoutMinutes != saved.RequestTimeoutMinutes ||
             current.CooldownSeconds != saved.CooldownSeconds || current.LocalKeyEnv != saved.LocalKeyEnv;
@@ -57,6 +64,28 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
             });
         });
 
+    // Publish only after the atomic file replacement. In-flight requests retain the previous profile.
+    public OperationResult SetRouteMode(string identity, RouteMode mode)
+    {
+        lock (_gate)
+            return OperationResult.Execute(() =>
+            {
+                var saved = Read().Select(p => p.Settings).ToArray();
+                var index = Array.FindIndex(saved, s => s.Identity == identity);
+                if (index < 0) throw new InvalidDataException();
+                var active = Array.FindIndex(live, p => p.Settings.Identity == identity);
+                if (active >= 0 && (live[active].Settings.Url != saved[index].Url ||
+                    live[active].Settings.UpstreamBaseUrl != saved[index].UpstreamBaseUrl))
+                    throw new InvalidDataException();
+                saved[index] = saved[index] with { RouteMode = mode };
+                store.Save(saved, []);
+                if (active < 0) return;
+                var previous = live[active];
+                Volatile.Write(ref live[active], new AdapterProfile(previous.Settings with { RouteMode = mode },
+                    previous.LocalKey, previous.Keys));
+            }, OperationStatus.Saved, OperationStatus.InvalidProfile);
+    }
+
     public OperationResult Toggle(string identity) => ChangeProfiles((all, _) =>
     {
         var index = all.FindIndex(s => s.Identity == identity);
@@ -89,6 +118,7 @@ public sealed class ProfileManager(ApplicationPaths paths, ProfileStore store, A
             draft = draft with
             {
                 Name = edit.Name, Url = edit.Url, UpstreamBaseUrl = edit.UpstreamBaseUrl,
+                RouteMode = edit.RouteMode ?? draft.RouteMode,
                 Compatibility = edit.Compatibility, Quota = edit.Quota,
                 RequestTimeoutMinutes = edit.RequestTimeoutMinutes, CooldownSeconds = edit.CooldownSeconds
             };

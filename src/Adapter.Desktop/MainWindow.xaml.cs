@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _model = model;
+        model.HostSettings.ClearDeviceField = HostPanel.Device.Clear;
         DataContext = model;
         model.PropertyChanged += ModelChanged;
         MinWidth = Math.Min(MinWidth, SystemParameters.WorkArea.Width);
@@ -35,7 +36,9 @@ public partial class MainWindow : Window
         model.WriteClipboard = System.Windows.Clipboard.SetText;
         model.ShowPool = pool => new PoolWindow(pool) { Owner = this }.ShowDialog();
         model.ShowModels = models => new ModelsWindow(models) { Owner = this }.ShowDialog();
-        model.ShowEditor = (old, save) => new ProfileWindow(model.Language, old, save) { Owner = this }.ShowDialog() == true;
+        model.ShowEditor = (old, save) => new ProfileWindow(model, old, save) { Owner = this }.ShowDialog() == true;
+        model.ShowPrimaryEditor = (endpoint, save) =>
+            new ProfileWindow(model, endpoint, save) { Owner = this }.ShowDialog() == true;
         SizeChanged += (_, _) =>
         {
             var compact = ActualWidth < 880;

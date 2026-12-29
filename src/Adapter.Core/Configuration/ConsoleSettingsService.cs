@@ -1,4 +1,5 @@
 using OpenCodeGoAdapter.Localization;
+using OpenCodeGoAdapter.Credentials;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -72,6 +73,42 @@ public sealed class ConsoleSettingsService : IDisposable
     private string JournalPath => SharedPath + ".rollback";
 
     public SharedSettings Shared => Current.SharedCopy();
+
+    // Commit the route first: credentials that would let the next start bypass setup must never
+    // become usable with the previous route. Publish only after the atomic credential write.
+    public async Task<OperationResult> SaveSetupAsync(RouteMode mode, CredentialService credentials,
+        CredentialSettings draft, CancellationToken cancellationToken)
+    {
+        await _fileLock.WaitAsync(cancellationToken);
+        try
+        {
+            await RecoverAsync();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (mode == Current.PrimaryRouteMode && mode is RouteMode.Direct or RouteMode.AdapterHost)
+                return credentials.TrySave(draft);
+            var next = Current with { PrimaryRouteMode = mode };
+            Validate(next, forWrite: true);
+            var previous = await File.ReadAllBytesAsync(SharedPath, cancellationToken);
+            await ReplaceAsync(SharedPath, JsonSerializer.SerializeToUtf8Bytes<SharedSettings>(next, JsonOptions),
+                cancellationToken);
+            var committed = false;
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = credentials.TrySave(draft);
+                if (!result.Succeeded) return result;
+                committed = true;
+                Volatile.Write(ref _current, next);
+            }
+            finally
+            {
+                if (!committed) await RestoreAsync(SharedPath, previous);
+            }
+        }
+        finally { _fileLock.Release(); }
+        NotifySettingsChanged();
+        return new OperationResult(OperationStatus.Saved);
+    }
 
     /// <summary>Updates common preferences without replacing the CLI appearance file.</summary>
     public async Task SaveSharedAsync(SharedSettings shared, CancellationToken cancellationToken = default)

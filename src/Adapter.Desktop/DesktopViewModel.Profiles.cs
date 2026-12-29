@@ -10,10 +10,13 @@ using System.Net.Http;
 using OpenCodeGoAdapter.Configuration;
 using OpenCodeGoAdapter.Credentials;
 using OpenCodeGoAdapter.Localization;
+using OpenCodeGoAdapter.Proxy;
 
 namespace Adapter.Desktop;
 
 public enum DesktopPage { Overview, Profiles, Activity, Settings, History, Statistics }
+
+public sealed record PrimaryEndpoint(string Url, string Upstream, RouteMode Route);
 
 /// <summary>Display data only. Secrets are read on demand and never kept in the list.</summary>
 public sealed record ProfileItem(string Identity, string Label, string Url, string Upstream, string Details,
@@ -37,6 +40,8 @@ public sealed partial class DesktopViewModel
     internal Action<ModelsViewModel> ShowModels { get; set; } = _ => { };
     internal Func<ProfileSettings?, Func<ProfileEdit, string?, Task<OperationResult>>, bool> ShowEditor { get; set; } =
         (_, _) => false;
+    internal Func<PrimaryEndpoint, Func<RouteMode, Task<OperationResult>>, bool> ShowPrimaryEditor { get; set; } =
+        (_, _) => false;
 
     public bool CanEditProfiles => !Busy && !ProfilesLoading && !ProfilesUnreadable;
     public bool NoProfiles => Profiles.Count == 0 && !ProfilesUnreadable && !ProfilesLoading;
@@ -49,6 +54,8 @@ public sealed partial class DesktopViewModel
     private bool profilesUnreadable;
     [ObservableProperty] private bool restartPending;
     [ObservableProperty] private bool canImport;
+    [ObservableProperty] private PrimaryEndpoint? primary;
+    public string PrimaryRouteLabel => Primary == null ? "" : Language["Route." + Primary.Route];
     [ObservableProperty] private string? profileNotice;
     [ObservableProperty] private string? profileError;
 
@@ -61,7 +68,12 @@ public sealed partial class DesktopViewModel
         if (value == (int)DesktopPage.History && !_closed) _ = History.RefreshAsync();
         if (value == (int)DesktopPage.Statistics && !_closed) _ = Statistics.RefreshAsync();
         if (value == (int)DesktopPage.Activity && !_closed) _ = Journal.RefreshAsync();
-        if (value == (int)DesktopPage.Settings && !_closed) _ = RefreshStartupAsync();
+        if (value == (int)DesktopPage.Settings && !_closed)
+        {
+            _ = RefreshStartupAsync();
+            _ = HostSettings.LoadHostAsync();
+        }
+        else HostSettings.DetachHost();
     }
 
     private static bool IsReadFailure(Exception ex) => ex is IOException or InvalidDataException
@@ -95,13 +107,53 @@ public sealed partial class DesktopViewModel
         {
             var pending = running && ProfileManager.RestartPending(s, live);
             return new ProfileItem(s.Identity, s.Label, s.Url, s.UpstreamBaseUrl,
-                $"{s.Compatibility} · {s.Quota} · {this["ProfileKeys"]} {s.KeyEnvs.Length} · {s.Selection}",
+                $"{Language["Route." + s.RouteMode]} · {s.Compatibility} · {s.Quota} · {this["ProfileKeys"]} {s.KeyEnvs.Length} · {s.Selection}",
                 s.Enabled, pending, this[s.Enabled ? "ProfileDisable" : "ProfileEnable"], running && !pending);
         }).ToArray();
         if (!items.SequenceEqual(Profiles)) Profiles = items;
         RestartPending = running && !ProfilesUnreadable && ProfileManager.RestartPending(_saved, live);
         CanImport = running && !ProfilesUnreadable && live.Length == 0 && _saved.Length == 0;
+        Primary = CanImport && _server.RunningServices is { } services && _server.Settings is { } settings
+            ? ReadPrimary(services, settings) : null;
+        OnPropertyChanged(nameof(PrimaryRouteLabel));
     }
+
+    private static PrimaryEndpoint ReadPrimary(IServiceProvider services, ConsoleSettingsService settings)
+    {
+        var options = services.GetRequiredService<IOptions<OpenCodeAdapterOptions>>().Value;
+        return new(options.ApiBaseUrl, options.UpstreamBaseUrl, settings.Current.PrimaryRouteMode);
+    }
+
+    [RelayCommand]
+    private Task EditPrimaryRouteAsync() => ExecuteAsync(async () =>
+    {
+        if (!CanImport || !NoProfiles || !Running || _server.RunningServices is not { } services ||
+            _server.Settings is not { } settings) return;
+        ProfileNotice = ProfileError = null;
+        var endpoint = ReadPrimary(services, settings);
+        var saved = ShowPrimaryEditor(endpoint, async mode =>
+        {
+            if (_closed || services != _server.RunningServices || ReadPrimary(services, settings) != endpoint ||
+                mode is not (RouteMode.Direct or RouteMode.AdapterHost))
+                return new OperationResult(OperationStatus.Failed);
+            try
+            {
+                // Change just the shared route, never create a profile or rewrite the credential pair.
+                await Task.Run(() => settings.SetPrimaryRouteModeAsync(mode, _closing.Token), _closing.Token);
+                return new OperationResult(OperationStatus.Saved);
+            }
+            catch (OperationCanceledException) when (_closing.IsCancellationRequested)
+            {
+                return new OperationResult(OperationStatus.Failed);
+            }
+            catch (Exception ex) when (IsReadFailure(ex) || ex is InvalidOperationException)
+            {
+                return new OperationResult(OperationStatus.Failed);
+            }
+        });
+        await LoadProfilesAsync();
+        if (saved && Primary != null) ProfileNotice = this["Primary.Saved"];
+    });
 
     [RelayCommand]
     private Task OpenPoolAsync(string identity) => ExecuteAsync(async () =>
@@ -133,6 +185,15 @@ public sealed partial class DesktopViewModel
         }));
         return Task.CompletedTask;
     });
+
+    internal Task<HostConnectionService?> ProfileHostAsync() => Task.Run(() =>
+        _server.RunningServices?.GetService<HostConnectionService>(), _closing.Token);
+
+    // The profile dialog already owns the Desktop command gate. Use a separate draft, not the Ctrl+4 fields.
+    internal HostSettingsViewModel CreateHostEditor(Func<string, bool> confirm) =>
+        new(_server, _closing.Token, confirm, work => work());
+
+    internal CancellationToken ClosingToken => _closing.Token;
 
     private string SavedNotice => !Running ? this["ProfileSaved"] :
         Language[RestartPending ? "Profiles.Restart" : "Configuration.Saved"];
@@ -182,7 +243,14 @@ public sealed partial class DesktopViewModel
         var old = _saved.FirstOrDefault(s => s.Identity == identity);
         if (identity != null && old == null) return;
         var manager = Manager;
-        var saved = ShowEditor(old, (edit, secret) => Task.Run(() => manager.Save(old?.Identity, edit, secret)));
+        var saved = ShowEditor(old, (edit, secret) => Task.Run(() =>
+        {
+            if (old != null && edit.RouteMode is { } route && route != old.RouteMode &&
+                edit == (ProfileEdit.From(old) with { RouteMode = route }) &&
+                !ProfileManager.RestartPending(old, _server.RunningServices?.GetService<AdapterProfile[]>() ?? []))
+                return manager.SetRouteMode(old.Identity, route);
+            return manager.Save(old?.Identity, edit, secret);
+        }));
         await LoadProfilesAsync();
         if (saved && !ProfilesUnreadable) ProfileNotice = SavedNotice;
     });

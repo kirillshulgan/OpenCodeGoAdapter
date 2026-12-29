@@ -203,6 +203,22 @@
                         <Border Style="{StaticResource Card}" Visibility="{Binding ProfilesUnreadable,Converter={StaticResource Visible}}">
                             <TextBlock Text="{Binding [ProfilesUnreadable]}" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}"/>
                         </Border>
+                        <Border x:Name="PrimaryCard" Style="{StaticResource Card}" Margin="0,0,0,12"
+                                Visibility="{Binding CanImport,Converter={StaticResource Visible}}">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <TextBlock Text="{Binding [Primary.Title]}" Style="{StaticResource Heading}" Margin="0,0,12,6"/>
+                                    <Border CornerRadius="10" Background="{DynamicResource StatusBrush}" Padding="9,3" Margin="0,0,0,6">
+                                        <TextBlock x:Name="PrimaryRoute" Text="{Binding PrimaryRouteLabel}" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource AccentInk}"/>
+                                    </Border>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding Primary.Url}" TextWrapping="Wrap" FontFamily="Consolas" Margin="0,4"/>
+                                <TextBlock Text="{Binding Primary.Upstream}" Style="{StaticResource Muted}" FontFamily="Consolas"/>
+                                <ui:Button x:Name="ChangePrimaryRoute" HorizontalAlignment="Left" Margin="0,14,0,0"
+                                           Content="{Binding [Primary.Edit]}" Command="{Binding EditPrimaryRouteCommand}"/>
+                            </StackPanel>
+                        </Border>
                         <Border Style="{StaticResource Card}" Visibility="{Binding NoProfiles,Converter={StaticResource Visible}}">
                             <TextBlock Text="{Binding [ProfileEmpty]}" Style="{StaticResource Muted}" FontSize="14"/>
                         </Border>
@@ -272,6 +288,7 @@
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
+                        <local:HostSettingsView x:Name="HostPanel" DataContext="{Binding HostSettings}" Margin="0,14,0,0"/>
                         <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                             <StackPanel IsEnabled="{Binding CanChangeDesktopSettings}">
                                 <TextBlock Text="{Binding [WindowBehavior]}" Style="{StaticResource Heading}"/>

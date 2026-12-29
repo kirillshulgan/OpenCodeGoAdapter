@@ -105,6 +105,7 @@ internal sealed partial class Checks : App
         listener.Stop();
 
         var provider = new SlowHandler();
+        var host = new SettingsHost();
         var presenter = new SetupPresenter(Dispatcher);
         var launches = 0;
         await using var server = new AdapterServer(() =>
@@ -119,6 +120,7 @@ internal sealed partial class Checks : App
         {
             services.AddSingleton(new CredentialService(new CredentialStore(paths), null, null));
             services.AddHttpClient(OpenCodeProxyService.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => provider);
+            services.AddHttpClient(HostConnectionService.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => host);
         }, presenter.ShowAsync, paths);
 
         using var model = new DesktopViewModel(server, new DesktopPreferences(paths), paths, Dispatcher);
@@ -131,11 +133,13 @@ internal sealed partial class Checks : App
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         window.Closed += (_, _) => closed.TrySetResult();
         window.Show();
+        await ExerciseSetupRouteAsync(Path.Combine(paths.DirectoryPath, "FirstHost"), url);
         Check(!model.History.Available && !window.HistoryPage.Reset.IsEnabled &&
             model.History.Placeholder == model.History["Unavailable"], "History before server initialization");
         var init = model.InitializeAsync();
         await WaitAsync(() => Windows.OfType<SetupWindow>().Any(w => w.IsVisible), "Missing wizard");
         var wizard = Windows.OfType<SetupWindow>().Single();
+        Check(wizard.Route.DirectRoute.IsChecked == true && host.Calls == 0, "Direct startup contacted Host");
         Click(wizard.SwitchLanguage);
         await WaitAsync(() => wizard.IsEnabled && wizard.Title.StartsWith("First launch"), "English wizard");
         Click(wizard.SwitchLanguage);
@@ -165,6 +169,8 @@ internal sealed partial class Checks : App
         Click(wizard.Save);
         await init;
         Check(model.Running && launches == 1, model.Error ?? "Start");
+        await ExerciseMissingHostAsync(model, host);
+        await ExerciseHostSettingsAsync(paths, server, model, window, host);
         var tray = new TrayProbe(window);
         tray.Attach();
         Check(!File.ReadAllText(paths.CredentialsPath).Contains("test-provider"), "Plaintext credential");
@@ -175,6 +181,7 @@ internal sealed partial class Checks : App
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri(url) };
         var localKey = saved.AdapterKey ?? throw new InvalidOperationException("Missing local key after setup");
         client.DefaultRequestHeaders.Authorization = new("Bearer", localKey);
+        await ExercisePrimaryRouteAsync(paths, server, model, window, host, provider, client);
         using var body = new StringContent("""{"model":"demo","messages":[{"role":"user","content":"private-message"}]}""",
             System.Text.Encoding.UTF8, "application/json");
         var response = client.PostAsync("/v1/chat/completions", body);
@@ -232,6 +239,7 @@ internal sealed partial class Checks : App
         await tray.ExerciseCommandsAsync(paths, model, client, busy);
         Check(launches == 10 && model.Total == 1, "Unexpected host starts or lost statistics");
         await ExerciseProfilesAsync(paths, server, model, window, client, url, localKey);
+        await ExerciseProfileRoutesAsync(paths, server, model, host, url);
         await ExercisePoolAsync(paths, server, model, window, client, provider);
         await ExerciseModelsAsync(server, model, provider, url);
         await ExerciseHistoryAsync(server, model, window);
@@ -287,7 +295,7 @@ internal sealed partial class Checks : App
 
         await model.ImportProfileCommand.ExecuteAsync(null);
         Check(model.Profiles.Count == 1 && model.Profiles[0].Pending && !model.Profiles[0].PoolAvailable &&
-            model.RestartPending && !model.CanImport &&
+            model.RestartPending && !model.CanImport && !window.PrimaryCard.IsVisible && model.Primary == null &&
             model.ProfileNotice == language["Profiles.Restart"], model.ProfileError ?? "Import");
         var first = model.Profiles[0];
         Check(!File.ReadAllText(manifest).Contains(localKey) && !File.ReadAllText(manifest).Contains("test-provider"),
@@ -333,7 +341,7 @@ internal sealed partial class Checks : App
         Check(second.Label == "Second" && second.Pending && !model.Profiles[0].Pending && model.RestartPending &&
             model.ProfileNotice == language["Profiles.Restart"], "New profile");
         Check(!File.ReadAllText(manifest).Contains("second-provider") &&
-            Directory.GetFiles(paths.DirectoryPath, "dpapi_*.bin").Length == 4, "Profile key storage");
+            HasProfileSecrets(paths, 4), "Profile key storage");
         await Task.Delay(150);
         Shot(window.Layout, "profiles-list");
 
@@ -368,12 +376,13 @@ internal sealed partial class Checks : App
         answer = true;
         await model.DeleteProfileCommand.ExecuteAsync(second.Identity);
         Check(model.Profiles.Count == 1 && !model.RestartPending && model.ProfileNotice == language["Configuration.Saved"] &&
-            Directory.GetFiles(paths.DirectoryPath, "dpapi_*.bin").Length == 2, "Delete");
+            HasProfileSecrets(paths, 2), "Delete");
 
         var valid = File.ReadAllText(manifest);
         File.WriteAllText(manifest, "{");
         await model.LoadProfilesAsync();
-        Check(model.ProfilesUnreadable && model.Profiles.Count == 0 && !model.NoProfiles && !model.CanImport, "Damaged profiles");
+        Check(model.ProfilesUnreadable && model.Profiles.Count == 0 && !model.NoProfiles && !model.CanImport &&
+            !window.PrimaryCard.IsVisible && model.Primary == null, "Damaged profiles");
         await model.ToggleProfileCommand.ExecuteAsync(first.Identity);
         Check(!window.NewProfile.IsEnabled && model.ProfileError == null && model.ProfileNotice == null &&
             File.ReadAllText(manifest) == "{", "Damaged profiles were modified or conflicting notice shown");

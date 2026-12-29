@@ -1,6 +1,7 @@
 <Window x:Class="Adapter.Desktop.SetupWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Adapter.Desktop"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         Title="{Binding [Connection.First]}" Width="540" SizeToContent="Height" MinWidth="420"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource InkBrush}"
@@ -29,7 +30,14 @@
                     <TextBlock Text="{Binding [Connection.WindowsDpapi]}" Style="{StaticResource Muted}" Margin="0,14,0,0"/>
                 </StackPanel>
             </Border>
-            <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" Margin="0,12,0,0"/>
+            <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                <StackPanel>
+                    <TextBlock x:Name="Destination" Style="{StaticResource Muted}" FontFamily="Consolas" Margin="0,0,0,8"/>
+                    <local:RoutePicker x:Name="Route"/>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" Margin="0,12,0,0"
+                       AutomationProperties.LiveSetting="Polite"/>
             <WrapPanel HorizontalAlignment="Right" Margin="0,16,0,0">
                 <ui:Button x:Name="Cancel" Appearance="Secondary" Content="{Binding [Common.Cancel]}" IsCancel="True"/>
                 <ui:Button x:Name="Save" Content="{Binding [Desktop.Save]}" Margin="10,0,0,0" Appearance="Primary" Click="SaveKeys" IsDefault="True"/>

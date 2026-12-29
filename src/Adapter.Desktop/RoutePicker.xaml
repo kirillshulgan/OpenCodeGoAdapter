@@ -1,0 +1,27 @@
+<UserControl x:Class="Adapter.Desktop.RoutePicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             Foreground="{DynamicResource InkBrush}">
+    <StackPanel>
+        <TextBlock Text="{Binding [Desktop.Route.Title]}" FontWeight="SemiBold"/>
+        <WrapPanel Margin="0,6,0,6">
+            <RadioButton x:Name="DirectRoute" GroupName="Route" Content="{Binding [Route.Direct]}"
+                         Foreground="{DynamicResource InkBrush}" Margin="0,0,18,6"/>
+            <RadioButton x:Name="HostRoute" GroupName="Route" Content="{Binding [Route.AdapterHost]}"
+                         Foreground="{DynamicResource InkBrush}" Margin="0,0,0,6"/>
+        </WrapPanel>
+        <StackPanel x:Name="RoutePanel" Visibility="Collapsed" Margin="0,0,0,14">
+            <TextBlock x:Name="HostAddress" TextWrapping="Wrap" FontWeight="SemiBold"/>
+            <WrapPanel Margin="0,6,0,0">
+                <ui:Button x:Name="CheckRoute" Content="{Binding [Desktop.Route.Check]}" Click="VerifyRoute"
+                           Appearance="Secondary" Margin="0,0,8,6"/>
+                <ui:Button x:Name="ConfigureHost" Content="{Binding [Desktop.Route.Configure]}" Click="ConfigureConnection"
+                           Appearance="Secondary" Margin="0,0,8,6"/>
+                <ui:Button x:Name="StopCheck" Content="{Binding [Desktop.Route.Stop]}" Click="CancelCheck"
+                           Appearance="Secondary" Visibility="Collapsed" Margin="0,0,0,6"/>
+            </WrapPanel>
+            <TextBlock x:Name="RouteStatus" Style="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

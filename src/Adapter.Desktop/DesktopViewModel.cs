@@ -50,6 +50,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         Statistics = new StatisticsViewModel(server);
         Journal = new JournalViewModel(server);
         Options = new SharedOptionsViewModel(server.Language);
+        HostSettings = new HostSettingsViewModel(server, _closing.Token, text => Confirm(text), ExecuteAsync);
         _profiles = new ProfileManager(paths, new ProfileStore(paths), []);
         _preferences = preferences;
         _startup = startup;
@@ -88,6 +89,8 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     public StatisticsViewModel Statistics { get; }
     public JournalViewModel Journal { get; }
     public SharedOptionsViewModel Options { get; }
+    public HostSettingsViewModel HostSettings { get; }
+    partial void OnBusyChanged(bool value) => HostSettings.Busy = value;
     public string PageTitle => this[((DesktopPage)Page) switch
     {
         DesktopPage.Profiles => "Profiles", DesktopPage.Activity => "Activity", DesktopPage.Settings => "Settings",
@@ -171,6 +174,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
             Statistics.Translate();
             Journal.Translate();
             Options.Translate();
+            HostSettings.Translate();
             ProfileNotice = ProfileError = null;
             OnPropertyChanged("Item[]");
             OnPropertyChanged(nameof(English));
@@ -263,6 +267,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanControl))]
     private Task ControlAsync(string action) => ExecuteAsync(async () =>
     {
+        HostSettings.DetachHost();
         var result = await Task.Run(() => action switch
         {
             "Stop" => _server.StopAsync(_closing.Token),
@@ -271,6 +276,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
         });
         SetupCancelled = result.State == ServerState.SetupRequired;
         await LoadProfilesAsync();
+        if (Page == (int)DesktopPage.Settings && !_closed) await HostSettings.LoadHostAsync();
     });
 
     public bool SetupCancelled { get; private set; }
@@ -392,6 +398,7 @@ public sealed partial class DesktopViewModel : ObservableObject, IDisposable
     {
         if (_closed) return;
         _closed = true;
+        HostSettings.DetachHost();
         _timer.Stop();
         _closing.Cancel();
     }

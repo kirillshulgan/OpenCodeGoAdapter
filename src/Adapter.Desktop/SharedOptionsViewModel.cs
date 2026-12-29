@@ -55,8 +55,8 @@ public sealed partial class SharedOptionsViewModel : ObservableObject
 
     internal void Sync(SharedSettings current)
     {
-        // Language is applied separately. Do not discard pending edits when it changes.
-        var reload = (_saved with { Language = current.Language }) != current;
+        // Language and routing have separate editors. Neither should discard pending logging edits.
+        var reload = (_saved with { Language = current.Language, PrimaryRouteMode = current.PrimaryRouteMode }) != current;
         _saved = current;
         if (reload) Cancel();
     }
